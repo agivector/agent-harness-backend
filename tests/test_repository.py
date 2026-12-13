@@ -25,4 +25,3 @@ async def test_json_repository_missing_file_returns_empty(tmp_path: Path) -> Non
     """首次启动没有文件时不应抛出异常。"""
     repository = JsonSessionRepository(tmp_path / "missing.json")
     assert await repository.load_all() == []
-

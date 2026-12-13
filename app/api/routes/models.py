@@ -85,4 +85,3 @@ async def delete_profile(
     """删除指定模型档案。"""
     await runtime.models.delete(payload.id)
     return runtime.models.state()
-

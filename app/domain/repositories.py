@@ -24,4 +24,3 @@ class SessionRepository(ABC):
     @abstractmethod
     async def save_all(self, sessions: List[Dict[str, Any]]) -> None:
         """保存所有会话快照。"""
-

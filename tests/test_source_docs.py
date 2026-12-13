@@ -18,9 +18,14 @@ def test_source_docstrings() -> None:
     for path in paths:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         header = ast.get_docstring(tree) or ""
-        if not all(re.search(pattern, header) for pattern in (
-            r"作者：AGI\|林溪", r"时间：\d{4}-\d{2}-\d{2}", r"描述：[^\s；]+",
-        )):
+        if not all(
+            re.search(pattern, header)
+            for pattern in (
+                r"作者：AGI\|林溪",
+                r"时间：\d{4}-\d{2}-\d{2}",
+                r"描述：[^\s；]+",
+            )
+        ):
             missing.append(f"{path.relative_to(source)} 缺少作者、时间或描述")
         for node in ast.walk(tree):
             if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):

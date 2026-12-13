@@ -87,4 +87,3 @@ class McpProfileRequest(BaseModel):
 
     id: str = Field(min_length=1, max_length=80)
     config: Optional[dict] = None
-

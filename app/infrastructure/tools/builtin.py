@@ -28,6 +28,7 @@ ToolHandler = Callable[[Dict[str, Any]], Awaitable[str]]
 @dataclass
 class Tool:
     """一个可注册工具策略：元数据描述能力，handler 承担具体执行。"""
+
     name: str
     description: str
     parameters: Dict[str, Any]
@@ -50,6 +51,7 @@ class Toolbox:
 
     Agent Loop 只依赖 Toolbox，不需要知道每个工具的具体实现，符合开闭原则。
     """
+
     def __init__(self) -> None:
         """创建空工具注册表。"""
         self._tools: Dict[str, Tool] = {}
@@ -96,13 +98,14 @@ class Toolbox:
 
 class Workspace:
     """文件工具的工作区沙箱，阻止路径逃逸到指定根目录之外。"""
+
     def __init__(self, root: Path) -> None:
         """记录规范化后的工作区根路径。"""
         self.root = root.resolve()
 
     def resolve(self, value: str) -> Path:
         """解析用户路径并验证结果仍位于工作区内。"""
-        path = Path((value or ".").strip().strip('"\''))
+        path = Path((value or ".").strip().strip("\"'"))
         resolved = path.expanduser().resolve() if path.is_absolute() else (self.root / path).resolve()
         try:
             resolved.relative_to(self.root)
@@ -173,7 +176,11 @@ def build_base_tools(settings: Settings) -> Toolbox:
         limit = min(max(1, int(args.get("limit", 200))), 1000)
         text = await asyncio.to_thread(path.read_text, encoding="utf-8")
         lines = text.splitlines()
-        return _clip("\n".join("{}: {}".format(i + 1, line) for i, line in enumerate(lines[offset:offset + limit], offset)))
+        return _clip(
+            "\n".join(
+                "{}: {}".format(i + 1, line) for i, line in enumerate(lines[offset : offset + limit], offset)
+            )
+        )
 
     async def fs_write(args: Dict[str, Any]) -> str:
         """写入工作区文件，并按需创建父目录。"""
@@ -200,7 +207,10 @@ def build_base_tools(settings: Settings) -> Toolbox:
         pattern = str(args.get("pattern", "**/*"))
         matches = []
         for path in workspace.root.glob(pattern):
-            if any(part.startswith(".") or part in {"node_modules", "target", "dist", "build"} for part in path.parts):
+            if any(
+                part.startswith(".") or part in {"node_modules", "target", "dist", "build"}
+                for part in path.parts
+            ):
                 continue
             matches.append(str(path.relative_to(workspace.root)))
             if len(matches) >= 200:
@@ -216,12 +226,17 @@ def build_base_tools(settings: Settings) -> Toolbox:
         for path in workspace.root.glob(file_pattern):
             if not path.is_file() or path.stat().st_size > 2_000_000:
                 continue
-            if any(part.startswith(".") or part in {"node_modules", "target", "dist", "build"} for part in path.parts):
+            if any(
+                part.startswith(".") or part in {"node_modules", "target", "dist", "build"}
+                for part in path.parts
+            ):
                 continue
             try:
                 for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
                     if regex.search(line):
-                        results.append("{}:{}:{}".format(path.relative_to(workspace.root), number, line.strip()))
+                        results.append(
+                            "{}:{}:{}".format(path.relative_to(workspace.root), number, line.strip())
+                        )
                         if len(results) >= 200:
                             return _clip("\n".join(results))
             except (UnicodeDecodeError, OSError):
@@ -246,13 +261,16 @@ def build_base_tools(settings: Settings) -> Toolbox:
             response.raise_for_status()
             data = response.json()
         current = (data.get("current_condition") or [{}])[0]
-        return json.dumps({
-            "city": city,
-            "temperatureC": current.get("temp_C"),
-            "feelsLikeC": current.get("FeelsLikeC"),
-            "humidity": current.get("humidity"),
-            "description": ((current.get("weatherDesc") or [{}])[0]).get("value"),
-        }, ensure_ascii=False)
+        return json.dumps(
+            {
+                "city": city,
+                "temperatureC": current.get("temp_C"),
+                "feelsLikeC": current.get("FeelsLikeC"),
+                "humidity": current.get("humidity"),
+                "description": ((current.get("weatherDesc") or [{}])[0]).get("value"),
+            },
+            ensure_ascii=False,
+        )
 
     async def run_command(args: Dict[str, Any]) -> str:
         """在工作区执行命令，并应用超时、审批和输出截断。"""
@@ -262,8 +280,26 @@ def build_base_tools(settings: Settings) -> Toolbox:
         if not command:
             return "错误: 命令为空"
         readonly = {
-            "ls", "pwd", "cat", "head", "tail", "wc", "date", "whoami", "uname", "which",
-            "echo", "find", "du", "df", "file", "env", "grep", "sort", "uniq", "cut",
+            "ls",
+            "pwd",
+            "cat",
+            "head",
+            "tail",
+            "wc",
+            "date",
+            "whoami",
+            "uname",
+            "which",
+            "echo",
+            "find",
+            "du",
+            "df",
+            "file",
+            "env",
+            "grep",
+            "sort",
+            "uniq",
+            "cut",
         }
         segments = [shlex.split(segment.strip()) for segment in command.split("|") if segment.strip()]
         if not segments:
@@ -296,32 +332,85 @@ def build_base_tools(settings: Settings) -> Toolbox:
             return "错误: 命令超时（{}s）".format(timeout)
 
     tools.register(Tool("get_time", "获取当前本地时间。", _json_schema({}), get_time))
-    tools.register(Tool("calculator", "安全计算数学表达式。", _json_schema({
-        "expression": {"type": "string", "description": "数学表达式"}
-    }, ["expression"]), calculate))
-    tools.register(Tool("get_weather", "查询指定城市天气。", _json_schema({
-        "city": {"type": "string"}
-    }, ["city"]), get_weather))
-    tools.register(Tool("web_fetch", "读取 HTTP/HTTPS 网页文本。", _json_schema({
-        "url": {"type": "string"}
-    }, ["url"]), web_fetch))
-    tools.register(Tool("fs_read", "读取工作区内的 UTF-8 文本文件。", _json_schema({
-        "path": {"type": "string"}, "offset": {"type": "integer"}, "limit": {"type": "integer"}
-    }, ["path"]), fs_read))
-    tools.register(Tool("fs_write", "写入工作区内的 UTF-8 文本文件。", _json_schema({
-        "path": {"type": "string"}, "content": {"type": "string"}
-    }, ["path", "content"]), fs_write))
-    tools.register(Tool("fs_edit", "精确替换工作区文件中的唯一文本。", _json_schema({
-        "path": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"}
-    }, ["path", "old", "new"]), fs_edit))
-    tools.register(Tool("fs_glob", "按 glob 模式列出工作区文件。", _json_schema({
-        "pattern": {"type": "string"}
-    }, ["pattern"]), fs_glob))
-    tools.register(Tool("fs_grep", "在工作区文本文件中搜索正则表达式。", _json_schema({
-        "query": {"type": "string"}, "glob": {"type": "string"}, "ignoreCase": {"type": "boolean"}
-    }, ["query"]), fs_grep))
-    tools.register(Tool("run_command", "在工作区执行命令；只读白名单直接执行，其余需要人工批准。", _json_schema({
-        "command": {"type": "string"}, "timeout": {"type": "integer"}
-    }, ["command"]), run_command))
+    tools.register(
+        Tool(
+            "calculator",
+            "安全计算数学表达式。",
+            _json_schema({"expression": {"type": "string", "description": "数学表达式"}}, ["expression"]),
+            calculate,
+        )
+    )
+    tools.register(
+        Tool(
+            "get_weather",
+            "查询指定城市天气。",
+            _json_schema({"city": {"type": "string"}}, ["city"]),
+            get_weather,
+        )
+    )
+    tools.register(
+        Tool(
+            "web_fetch",
+            "读取 HTTP/HTTPS 网页文本。",
+            _json_schema({"url": {"type": "string"}}, ["url"]),
+            web_fetch,
+        )
+    )
+    tools.register(
+        Tool(
+            "fs_read",
+            "读取工作区内的 UTF-8 文本文件。",
+            _json_schema(
+                {"path": {"type": "string"}, "offset": {"type": "integer"}, "limit": {"type": "integer"}},
+                ["path"],
+            ),
+            fs_read,
+        )
+    )
+    tools.register(
+        Tool(
+            "fs_write",
+            "写入工作区内的 UTF-8 文本文件。",
+            _json_schema({"path": {"type": "string"}, "content": {"type": "string"}}, ["path", "content"]),
+            fs_write,
+        )
+    )
+    tools.register(
+        Tool(
+            "fs_edit",
+            "精确替换工作区文件中的唯一文本。",
+            _json_schema(
+                {"path": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"}},
+                ["path", "old", "new"],
+            ),
+            fs_edit,
+        )
+    )
+    tools.register(
+        Tool(
+            "fs_glob",
+            "按 glob 模式列出工作区文件。",
+            _json_schema({"pattern": {"type": "string"}}, ["pattern"]),
+            fs_glob,
+        )
+    )
+    tools.register(
+        Tool(
+            "fs_grep",
+            "在工作区文本文件中搜索正则表达式。",
+            _json_schema(
+                {"query": {"type": "string"}, "glob": {"type": "string"}, "ignoreCase": {"type": "boolean"}},
+                ["query"],
+            ),
+            fs_grep,
+        )
+    )
+    tools.register(
+        Tool(
+            "run_command",
+            "在工作区执行命令；只读白名单直接执行，其余需要人工批准。",
+            _json_schema({"command": {"type": "string"}, "timeout": {"type": "integer"}}, ["command"]),
+            run_command,
+        )
+    )
     return tools
-

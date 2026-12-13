@@ -16,4 +16,3 @@ router = APIRouter(tags=["system"])
 async def health() -> Dict[str, str]:
     """供容器平台和负载均衡器判断进程是否存活。"""
     return {"status": "ok", "service": "agent-harness-backend"}
-

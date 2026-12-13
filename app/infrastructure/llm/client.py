@@ -66,6 +66,7 @@ class ModelConfig:
 
 class MockChatModel(ChatModel):
     """不访问外网的教学模型，便于本地开发和自动化测试。"""
+
     @property
     def name(self) -> str:
         """返回固定的 Mock 模型名称。"""
@@ -88,21 +89,36 @@ class MockChatModel(ChatModel):
         text = last.content
         available = {item.get("function", {}).get("name") for item in tools}
         call: Optional[ToolCall] = None
-        echo = next((name for name in sorted(available - {None}) if name.startswith("mcp__") and name.endswith("__echo")), None)
+        echo = next(
+            (
+                name
+                for name in sorted(available - {None})
+                if name.startswith("mcp__") and name.endswith("__echo")
+            ),
+            None,
+        )
         if echo and text.startswith("MCP 回显："):
-            call = ToolCall("call_" + uuid.uuid4().hex[:8], echo, json.dumps({
-                "text": text.removeprefix("MCP 回显：").strip()
-            }, ensure_ascii=False))
+            call = ToolCall(
+                "call_" + uuid.uuid4().hex[:8],
+                echo,
+                json.dumps({"text": text.removeprefix("MCP 回显：").strip()}, ensure_ascii=False),
+            )
         elif "calculator" in available and re.search(r"\d\s*[-+*/]\s*\d", text):
             expression = re.search(r"([\d\s().+\-*/%]+)", text)
-            call = ToolCall("call_" + uuid.uuid4().hex[:8], "calculator", json.dumps({
-                "expression": expression.group(1).strip() if expression else text
-            }, ensure_ascii=False))
+            call = ToolCall(
+                "call_" + uuid.uuid4().hex[:8],
+                "calculator",
+                json.dumps(
+                    {"expression": expression.group(1).strip() if expression else text}, ensure_ascii=False
+                ),
+            )
         elif "get_time" in available and any(word in text for word in ("时间", "几点", "time")):
             call = ToolCall("call_" + uuid.uuid4().hex[:8], "get_time", "{}")
         elif "get_weather" in available and any(word in text for word in ("天气", "weather")):
             city = text.replace("天气", "").replace("怎么样", "").strip() or "广州"
-            call = ToolCall("call_" + uuid.uuid4().hex[:8], "get_weather", json.dumps({"city": city}, ensure_ascii=False))
+            call = ToolCall(
+                "call_" + uuid.uuid4().hex[:8], "get_weather", json.dumps({"city": city}, ensure_ascii=False)
+            )
 
         if call:
             return ChatResponse(content="", tool_calls=[call], total_tokens=32)
@@ -116,6 +132,7 @@ class OpenAIChatModel(ChatModel):
 
     它负责 HTTP、SSE 和工具参数分片拼装，对应用层暴露统一的 ChatModel 端口。
     """
+
     def __init__(self, config: ModelConfig) -> None:
         """保存模型配置并创建可复用的异步 HTTP 客户端。"""
         self.config = config
@@ -161,7 +178,9 @@ class OpenAIChatModel(ChatModel):
         """调用 SSE 接口，失败时对网络错误做一次短暂重试。"""
         payload = self._payload(messages, tools, True)
         capture_model_request(payload)
-        logger.info("llm_request_started model=%s messages=%d tools=%d", self.config.model, len(messages), len(tools))
+        logger.info(
+            "llm_request_started model=%s messages=%d tools=%d", self.config.model, len(messages), len(tools)
+        )
         last_error: Optional[Exception] = None
         for attempt in range(2):
             try:
@@ -185,7 +204,12 @@ class OpenAIChatModel(ChatModel):
                     return result
             except (httpx.HTTPError, asyncio.TimeoutError) as exc:
                 last_error = exc
-                logger.warning("llm_request_attempt_failed model=%s attempt=%d error=%s", self.config.model, attempt + 1, type(exc).__name__)
+                logger.warning(
+                    "llm_request_attempt_failed model=%s attempt=%d error=%s",
+                    self.config.model,
+                    attempt + 1,
+                    type(exc).__name__,
+                )
                 if attempt == 0:
                     await asyncio.sleep(1.0)
                     continue
@@ -240,7 +264,9 @@ class OpenAIChatModel(ChatModel):
             if value["name"]
         ]
         return ChatResponse(
-            "".join(content), tool_calls, counts.get("total_tokens", -1),
+            "".join(content),
+            tool_calls,
+            counts.get("total_tokens", -1),
             input_tokens=counts.get("prompt_tokens", -1),
             output_tokens=counts.get("completion_tokens", -1),
         )
@@ -256,6 +282,7 @@ class ModelRegistry:
 
     对外只返回脱敏状态，API Key 仅保存在后端数据文件中。
     """
+
     def __init__(self, path: Path) -> None:
         """从环境变量建立默认配置，并尝试加载持久化档案。"""
         self.path = path
@@ -278,10 +305,9 @@ class ModelRegistry:
         try:
             root = json.loads(self.path.read_text(encoding="utf-8"))
             current = root.get("current") or {}
-            self.config = ModelConfig(**{
-                key: current.get(key, getattr(self.config, key))
-                for key in asdict(self.config)
-            })
+            self.config = ModelConfig(
+                **{key: current.get(key, getattr(self.config, key)) for key in asdict(self.config)}
+            )
             self.active_id = str(root.get("active_id", ""))
             self.profiles = list(root.get("profiles") or [])
         except (OSError, ValueError, TypeError):
@@ -315,10 +341,12 @@ class ModelRegistry:
     def state(self) -> Dict[str, Any]:
         """返回脱敏后的当前配置和档案列表。"""
         result = self.config.public()
-        result.update({
-            "activeId": self.active_id,
-            "profiles": [self._public_profile(item) for item in self.profiles],
-        })
+        result.update(
+            {
+                "activeId": self.active_id,
+                "profiles": [self._public_profile(item) for item in self.profiles],
+            }
+        )
         return result
 
     @staticmethod
@@ -382,4 +410,3 @@ class ModelRegistry:
                 self.active_id = ""
             self._save()
             logger.info("model_profile_deleted profile_id=%s", profile_id)
-

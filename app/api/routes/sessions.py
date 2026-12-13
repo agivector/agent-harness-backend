@@ -126,8 +126,12 @@ async def preview_html(
     session = await runtime.sessions.get_for_chat(session_id)
     if session:
         artifact = next(
-            ((item, source) for message in reversed(session.harness.history)
-             for item, source in html_artifact_versions(message.trace) if item["id"] == artifact_id),
+            (
+                (item, source)
+                for message in reversed(session.harness.history)
+                for item, source in html_artifact_versions(message.trace)
+                if item["id"] == artifact_id
+            ),
             None,
         )
         if artifact:
@@ -169,4 +173,3 @@ async def reset(
     session.harness.reset()
     await runtime.sessions.save()
     return {"ok": True, "sessionId": session.id}
-

@@ -43,7 +43,9 @@ class ApplicationRuntime:
         self.guardrails = Guardrails(settings.max_input_length)
         self.skills = Skills.load(settings.skills_dir)
         self.approvals = ApprovalManager()
-        self.mcp = McpManager(settings.mcp_stdio_command, settings.data_dir / "mcp-servers.json", settings.mcp_http_urls)
+        self.mcp = McpManager(
+            settings.mcp_stdio_command, settings.data_dir / "mcp-servers.json", settings.mcp_http_urls
+        )
         self.models = ModelRegistry(settings.model_profiles_file)
         self.current_model: ChatModel = self.models.client()
         self._model_lifecycle = ModelLifecycle()
@@ -69,7 +71,9 @@ class ApplicationRuntime:
         except (ValueError, OSError) as exc:
             logger.warning("mcp_profiles_load_failed error=%s", type(exc).__name__)
         await self.sessions.load()
-        logger.info("runtime_started sessions=%d skills=%d", len(self.sessions.sessions), len(self.skills.items))
+        logger.info(
+            "runtime_started sessions=%d skills=%d", len(self.sessions.sessions), len(self.skills.items)
+        )
 
     async def close(self) -> None:
         """关闭外部连接和子进程。"""
@@ -88,7 +92,9 @@ class ApplicationRuntime:
             harness.model = self.current_model
         if previous is not self.current_model:
             await self._model_lifecycle.retire(previous)
-        logger.info("model_refreshed model=%s sessions=%d", self.current_model.name, len(self.sessions.sessions))
+        logger.info(
+            "model_refreshed model=%s sessions=%d", self.current_model.name, len(self.sessions.sessions)
+        )
 
     async def test_model(self, values: Dict[str, Any], profile_id: str | None = None) -> Dict[str, Any]:
         """使用一次性配置探测模型，不修改全局运行状态。"""
@@ -99,7 +105,7 @@ class ApplicationRuntime:
         mapping = {
             "baseUrl": "base_url",
             "endpoint": "endpoint",
-            "apiKey": "api_key",
+            "apiKey": "api_key",  # pragma: allowlist secret
             "model": "model",
             "reasoningEffort": "reasoning_effort",
         }
@@ -111,9 +117,15 @@ class ApplicationRuntime:
             config.api_key = ""
         mode = "mock" if config.model == "mock" else "provider"
         if mode == "provider":
-            missing = [label for label, value in (
-                ("服务地址", config.base_url), ("模型名称", config.model), ("API Key", config.api_key),
-            ) if not value]
+            missing = [
+                label
+                for label, value in (
+                    ("服务地址", config.base_url),
+                    ("模型名称", config.model),
+                    ("API Key", config.api_key),
+                )
+                if not value
+            ]
             if missing:
                 return {"ok": False, "mode": mode, "reply": f"请填写{'、'.join(missing)}。"}
         probe = create_model(config)
@@ -135,5 +147,8 @@ class ApplicationRuntime:
         """MCP 连接状态变化后，让所有会话同步远端工具。"""
         for harness in self.sessions.harnesses():
             harness.sync_mcp_tools()
-        logger.info("mcp_tools_synchronized sessions=%d connected=%s", len(self.sessions.sessions), self.mcp.state()["connected"])
-
+        logger.info(
+            "mcp_tools_synchronized sessions=%d connected=%s",
+            len(self.sessions.sessions),
+            self.mcp.state()["connected"],
+        )

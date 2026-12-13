@@ -47,6 +47,7 @@ class ApprovalManager:
 
     它使用 Future 在聊天请求和审批 POST 请求之间传递决策，相当于异步版闩锁。
     """
+
     def __init__(self) -> None:
         """创建审批 Future 表和并发保护锁。"""
         self.pending: Dict[str, asyncio.Future] = {}
@@ -65,13 +66,16 @@ class ApprovalManager:
         future = asyncio.get_running_loop().create_future()
         async with self._lock:
             self.pending[request_id] = future
-        await emit("approval", {
-            "requestId": request_id,
-            "tool": tool,
-            "args": args,
-            "reason": reason,
-            "timeout": timeout,
-        })
+        await emit(
+            "approval",
+            {
+                "requestId": request_id,
+                "tool": tool,
+                "args": args,
+                "reason": reason,
+                "timeout": timeout,
+            },
+        )
         logger.info("approval_requested request_id=%s tool=%s timeout=%d", request_id, tool, timeout)
         try:
             return await asyncio.wait_for(future, timeout=timeout)
@@ -97,6 +101,7 @@ class AgentHarness:
 
     对外提供 chat/state/reset，内部编排模型、工具、Guardrails、Skills、SubAgent 和 MCP。
     """
+
     def __init__(
         self,
         settings: Settings,
@@ -137,6 +142,7 @@ class AgentHarness:
 
     def _register_state_tools(self) -> None:
         """注册 Memory 与 Todo 工具，使状态修改也经过统一工具协议。"""
+
         async def memory_tool(args: Dict[str, Any]) -> str:
             """执行记忆的写入、读取、列举和删除命令。"""
             command = str(args.get("command", ""))
@@ -160,39 +166,47 @@ class AgentHarness:
             """执行待办事项的新增、完成、列举和清理命令。"""
             return handle_todo(self.todos, args)
 
-        self.tools.register(Tool(
-            "memory",
-            "跨轮记忆：write/read/keys/delete。",
-            {
-                "type": "object",
-                "properties": {
-                    "command": {"type": "string", "enum": ["write", "read", "keys", "delete"]},
-                    "key": {"type": "string"},
-                    "value": {"type": "string"},
+        self.tools.register(
+            Tool(
+                "memory",
+                "跨轮记忆：write/read/keys/delete。",
+                {
+                    "type": "object",
+                    "properties": {
+                        "command": {"type": "string", "enum": ["write", "read", "keys", "delete"]},
+                        "key": {"type": "string"},
+                        "value": {"type": "string"},
+                    },
+                    "required": ["command"],
                 },
-                "required": ["command"],
-            },
-            memory_tool,
-        ))
-        self.tools.register(Tool(
-            "todo",
-            "管理待办。使用 action=add/complete/list 和 item，或 command=add/done/list/clear。",
-            {
-                "type": "object",
-                "properties": {
-                    "action": {"type": "string", "enum": ["add", "complete", "list"]},
-                    "item": {"type": "string", "description": "待办内容，或用于完成的序号（从 1 开始）与关键词"},
-                    "command": {"type": "string", "enum": ["add", "done", "list", "clear"]},
-                    "text": {"type": "string"},
-                    "index": {"type": "integer"},
+                memory_tool,
+            )
+        )
+        self.tools.register(
+            Tool(
+                "todo",
+                "管理待办。使用 action=add/complete/list 和 item，或 command=add/done/list/clear。",
+                {
+                    "type": "object",
+                    "properties": {
+                        "action": {"type": "string", "enum": ["add", "complete", "list"]},
+                        "item": {
+                            "type": "string",
+                            "description": "待办内容，或用于完成的序号（从 1 开始）与关键词",
+                        },
+                        "command": {"type": "string", "enum": ["add", "done", "list", "clear"]},
+                        "text": {"type": "string"},
+                        "index": {"type": "integer"},
+                    },
+                    "anyOf": [{"required": ["action"]}, {"required": ["command"]}],
                 },
-                "anyOf": [{"required": ["action"]}, {"required": ["command"]}],
-            },
-            todo_tool,
-        ))
+                todo_tool,
+            )
+        )
 
     def _register_subagent(self) -> None:
         """把独立上下文子代理注册为一个普通工具策略。"""
+
         async def subagent(args: Dict[str, Any]) -> str:
             """在受限步数和工具集合中执行一项独立子任务。"""
             task = str(args.get("task", "")).strip()
@@ -216,16 +230,18 @@ class AgentHarness:
                     messages.append(Message.tool(call.id, observation))
             return "【子代理结论】达到 {} 步上限。".format(self.settings.max_subagent_steps)
 
-        self.tools.register(Tool(
-            "subagent",
-            "在独立上下文中处理可独立收敛的调研或分析任务。",
-            {
-                "type": "object",
-                "properties": {"task": {"type": "string"}},
-                "required": ["task"],
-            },
-            subagent,
-        ))
+        self.tools.register(
+            Tool(
+                "subagent",
+                "在独立上下文中处理可独立收敛的调研或分析任务。",
+                {
+                    "type": "object",
+                    "properties": {"task": {"type": "string"}},
+                    "required": ["task"],
+                },
+                subagent,
+            )
+        )
 
     def sync_mcp_tools(self) -> None:
         """根据当前 MCP 连接重建 mcp__ 前缀的远端工具代理。"""
@@ -244,12 +260,14 @@ class AgentHarness:
                     return "错误: MCP 已断开"
                 return await client.call_tool(tool_name, args)
 
-            self.tools.register(Tool(
-                "mcp__" + remote_name,
-                schema["description"],
-                schema["parameters"],
-                invoke,
-            ))
+            self.tools.register(
+                Tool(
+                    "mcp__" + remote_name,
+                    schema["description"],
+                    schema["parameters"],
+                    invoke,
+                )
+            )
         logger.info("mcp_tools_registered count=%d", len(client.schemas()))
 
     def _toolbox(self) -> Toolbox:
@@ -265,7 +283,9 @@ class AgentHarness:
             for profile_id, client in clients.items():
                 for schema in client.schemas():
                     remote_name = schema["name"]
-                    plugin_name = "mcp__" + remote_name if profile_id == "demo" else f"mcp__{profile_id}__{remote_name}"
+                    plugin_name = (
+                        "mcp__" + remote_name if profile_id == "demo" else f"mcp__{profile_id}__{remote_name}"
+                    )
                     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", plugin_name):
                         continue
 
@@ -328,7 +348,9 @@ class AgentHarness:
                 await self._trace(emit, "skill", "技能注入", hit.name)
             messages.extend(self.context_history)
             messages.append(Message.user(user_input))
-            await self._trace(emit, "context", "组装上下文", "模型上下文保留 {} 条".format(len(self.context_history)))
+            await self._trace(
+                emit, "context", "组装上下文", "模型上下文保留 {} 条".format(len(self.context_history))
+            )
 
             with observe("agent.loop") as loop:
                 model_answer = await self._run_loop(model, messages, emit, loop)
@@ -336,12 +358,16 @@ class AgentHarness:
                 answer = self.guardrails.check_output(model_answer)
                 if answer != model_answer:
                     guard.outcome = "replaced"
-            await self._trace(emit, "output", "输出守卫", "检查通过" if answer == model_answer else "已替换回答")
+            await self._trace(
+                emit, "output", "输出守卫", "检查通过" if answer == model_answer else "已替换回答"
+            )
             user = Message.user(user_input)
             assistant = Message.assistant(answer, model=self.last_model)
             await self._trace(emit, "memory", "写入历史", "当前 {} 条".format(len(self.history) + 2))
             context_history, compact = await self._compact_if_needed(
-                model, [*self.context_history, user, assistant], emit,
+                model,
+                [*self.context_history, user, assistant],
+                emit,
             )
             self.last_duration_ms = round((perf_counter() - started_at) * 1000)
             assistant.duration_ms = self.last_duration_ms
@@ -352,12 +378,14 @@ class AgentHarness:
             if compact is not None:
                 self.last_compact = compact
             self.last_context = self._context_stats(messages)
-            self.context_timeline.append({
-                "turn": len(self.context_timeline) + 1,
-                "tokens": self.last_context["total"],
-                "messages": len(messages),
-                "compacted": compact is not None,
-            })
+            self.context_timeline.append(
+                {
+                    "turn": len(self.context_timeline) + 1,
+                    "tokens": self.last_context["total"],
+                    "messages": len(messages),
+                    "compacted": compact is not None,
+                }
+            )
             logger.info(
                 "agent_turn_finished model=%s answer_chars=%d tokens=%s duration_ms=%d history_size=%d",
                 self.last_model,
@@ -369,7 +397,11 @@ class AgentHarness:
             return answer
 
     async def _run_loop(
-        self, model: ChatModel, messages: List[Message], emit: Emit, loop: Observation,
+        self,
+        model: ChatModel,
+        messages: List[Message],
+        emit: Emit,
+        loop: Observation,
     ) -> str:
         """执行模型和工具之间的反馈循环，直到模型给出最终文本或保险丝熔断。"""
         for step in range(1, self.settings.max_agent_steps + 1):
@@ -384,8 +416,12 @@ class AgentHarness:
                 response = await model.chat_stream(messages, self._toolbox().schemas(), on_delta)
                 generation.record_usage(response)
             await self._trace(
-                emit, "model_result", "模型返回",
-                "请求 {} 项工具".format(len(response.tool_calls)) if response.has_tool_calls else "返回最终文本",
+                emit,
+                "model_result",
+                "模型返回",
+                "请求 {} 项工具".format(len(response.tool_calls))
+                if response.has_tool_calls
+                else "返回最终文本",
             )
             if response.total_tokens >= 0:
                 self.last_tokens = (self.last_tokens or 0) + response.total_tokens
@@ -417,15 +453,26 @@ class AgentHarness:
             tool.capture(output={"result": observation})
         artifact_id = {"artifactId": uuid.uuid4().hex} if call.name == "fs_write" else {}
         await self._trace(
-            emit, "tool_result", "工具返回", call.name,
-            toolId=call.id, tool=call.name, observation=observation[:2000],
-            status={"success": 2, "blocked": 4, "denied": 4, "timeout": 4}.get(tool.outcome, 3), **artifact_id,
+            emit,
+            "tool_result",
+            "工具返回",
+            call.name,
+            toolId=call.id,
+            tool=call.name,
+            observation=observation[:2000],
+            status={"success": 2, "blocked": 4, "denied": 4, "timeout": 4}.get(tool.outcome, 3),
+            **artifact_id,
         )
         await emit("tool", {"name": call.name, "args": args, "observation": observation})
         return observation
 
     async def _invoke_tool(
-        self, call: ToolCall, args: Dict[str, Any], toolbox: Toolbox, emit: Emit, tool: Observation,
+        self,
+        call: ToolCall,
+        args: Dict[str, Any],
+        toolbox: Toolbox,
+        emit: Emit,
+        tool: Observation,
     ) -> str:
         """依次执行工具 Guardrail、人工审批和真实工具调用。"""
         verdict = self.guardrails.check_tool(call.name, args)
@@ -444,9 +491,12 @@ class AgentHarness:
                 if not decision["allow"]:
                     tool.outcome = approval.outcome = "timeout" if decision.get("timeout") else "denied"
             await self._trace(
-                emit, "approval_result", "人工审批",
+                emit,
+                "approval_result",
+                "人工审批",
                 "已允许" if decision["allow"] else "未允许",
-                toolId=call.id, tool=call.name,
+                toolId=call.id,
+                tool=call.name,
             )
             if not decision["allow"]:
                 logger.info("tool_approval_denied tool=%s", call.name)
@@ -464,7 +514,10 @@ class AgentHarness:
             result = await toolbox.invoke(call.name, tool_args)
             execution.capture(output={"result": result})
             # 工具会把异常转换为文本，沿用前端工具卡的失败约定。
-            if re.match(r"^(错误[:：]|工具执行失败[:：]|命令失败，退出码|\[MCP 错误\]|远程 MCP 工具调用失败。$)", result):
+            if re.match(
+                r"^(错误[:：]|工具执行失败[:：]|命令失败，退出码|\[MCP 错误\]|远程 MCP 工具调用失败。$)",
+                result,
+            ):
                 execution.outcome = tool.outcome = "failed"
             elif child and result.startswith("【子代理结论】达到 "):
                 execution.outcome = tool.outcome = "step_limit"
@@ -482,13 +535,34 @@ class AgentHarness:
         except (ValueError, IndexError):
             return "命令无法安全解析"
         readonly = {
-            "ls", "pwd", "cat", "head", "tail", "wc", "date", "whoami", "uname", "which",
-            "echo", "find", "du", "df", "file", "env", "grep", "sort", "uniq", "cut",
+            "ls",
+            "pwd",
+            "cat",
+            "head",
+            "tail",
+            "wc",
+            "date",
+            "whoami",
+            "uname",
+            "which",
+            "echo",
+            "find",
+            "du",
+            "df",
+            "file",
+            "env",
+            "grep",
+            "sort",
+            "uniq",
+            "cut",
         }
         return None if first in readonly else "白名单外命令需要人工批准"
 
     async def _compact_if_needed(
-        self, model: ChatModel, context: List[Message], emit: Emit,
+        self,
+        model: ChatModel,
+        context: List[Message],
+        emit: Emit,
     ) -> tuple[List[Message], Dict[str, Any] | None]:
         """压缩下一轮使用的上下文，返回结果供回合完成时一起提交。"""
         if len(context) <= self.settings.compact_threshold:
@@ -499,9 +573,7 @@ class AgentHarness:
         before = len(context)
         try:
             with observe("model.compact", "generation", model=model.name) as generation:
-                response = await model.chat(
-                    [Message.system(COMPACT_PROMPT), Message.user(transcript)], []
-                )
+                response = await model.chat([Message.system(COMPACT_PROMPT), Message.user(transcript)], [])
                 generation.record_usage(response)
             if response.total_tokens >= 0:
                 self.last_tokens = (self.last_tokens or 0) + response.total_tokens
@@ -544,7 +616,11 @@ class AgentHarness:
         history_chars = sum(len(item.content) for item in messages if item.role in {"user", "assistant"})
         tool_chars = sum(len(item.content) for item in messages if item.role == "tool")
         schema_chars = len(json.dumps(self._toolbox().schemas(), ensure_ascii=False))
-        estimate = lambda chars: (chars + 1) // 2
+
+        def estimate(chars):
+            """按两个字符约一个 Token 估算上下文占用。"""
+            return (chars + 1) // 2
+
         result = {
             "system": estimate(system_chars),
             "history": estimate(history_chars),
@@ -613,11 +689,18 @@ class AgentHarness:
         self.context_timeline = list(value.get("ctxTimeline") or [])
         self.last_compact = value.get("lastCompact")
         if "contextHistory" in value:
-            self.context_history = [Message(role=item["role"], content=item["content"]) for item in value["contextHistory"]]
+            self.context_history = [
+                Message(role=item["role"], content=item["content"]) for item in value["contextHistory"]
+            ]
         else:
             self.context_history = list(self.history)
-            if (self.last_compact and self.last_compact.get("mode") == "summary" and self.history
-                    and self.history[0].role == "user" and self.history[0].content.startswith("[对话摘要]\n")):
+            if (
+                self.last_compact
+                and self.last_compact.get("mode") == "summary"
+                and self.history
+                and self.history[0].role == "user"
+                and self.history[0].content.startswith("[对话摘要]\n")
+            ):
                 self.history = self.history[1:]
 
     def reset(self) -> None:
@@ -631,4 +714,3 @@ class AgentHarness:
         self.last_context = None
         self.last_compact = None
         self.trust_all_tools = False
-

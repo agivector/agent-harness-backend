@@ -26,6 +26,7 @@ class Skills:
 
     技能清单常驻上下文，只有命中触发词时才注入完整正文。
     """
+
     def __init__(self, items: Optional[List[Skill]] = None) -> None:
         """保存已加载的技能集合。"""
         self.items = items or []
@@ -63,16 +64,14 @@ class Skills:
                     elif key == "description":
                         description = value
                     elif key == "triggers":
-                        triggers = [item.strip() for item in value.replace("，", ",").split(",") if item.strip()]
+                        triggers = [
+                            item.strip() for item in value.replace("，", ",").split(",") if item.strip()
+                        ]
         return Skill(name=name, description=description, triggers=triggers, body=body.strip())
 
     def manifest(self) -> str:
         """生成适合放入系统提示词的精简技能清单。"""
-        return "\n".join(
-            "- {}: {}".format(item.name, item.description)
-            for item in self.items
-            if item.name
-        )
+        return "\n".join("- {}: {}".format(item.name, item.description) for item in self.items if item.name)
 
     def match(self, text: str) -> Optional[Skill]:
         """返回第一个命中触发词的技能；未命中时返回 None。"""
@@ -81,4 +80,3 @@ class Skills:
             if any(trigger.lower() in lowered for trigger in item.triggers):
                 return item
         return None
-

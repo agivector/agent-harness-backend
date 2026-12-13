@@ -16,6 +16,7 @@ class Guardrails:
 
     Guardrails 不负责执行工具，只负责给出“允许”或“拒绝原因”，保持职责单一。
     """
+
     def __init__(self, max_input_length: int = 4000) -> None:
         """初始化长度限制、敏感规则和动态禁用工具集合。"""
         self.max_input_length = max_input_length
@@ -71,4 +72,3 @@ class Guardrails:
         with self._lock:
             denied = list(self._denied_tools)
         return {"maxInputLength": self.max_input_length, "deniedTools": denied}
-

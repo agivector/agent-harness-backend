@@ -56,7 +56,9 @@ def _legacy_action(items: list[dict[str, Any]], action: Any, item: str) -> str:
     if action == "list":
         if not items:
             return "当前没有待办。"
-        rows = [f"{index}. [{'x' if entry['done'] else ' '}] {entry['text']}"
-                for index, entry in enumerate(items, start=1)]
+        rows = [
+            f"{index}. [{'x' if entry['done'] else ' '}] {entry['text']}"
+            for index, entry in enumerate(items, start=1)
+        ]
         return "当前计划:\n" + "\n".join(rows)
     return "未知 action，可用: add / complete / list"

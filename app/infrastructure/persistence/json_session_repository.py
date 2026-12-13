@@ -48,4 +48,3 @@ class JsonSessionRepository(SessionRepository):
             await asyncio.to_thread(temp.write_text, payload, encoding="utf-8")
             await asyncio.to_thread(temp.replace, self.path)
             logger.debug("session_store_saved path=%s count=%d", self.path, len(sessions))
-

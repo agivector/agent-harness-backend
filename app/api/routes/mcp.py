@@ -46,8 +46,9 @@ async def edit_plugins(request: Request, runtime: ApplicationRuntime = Depends(g
 
 
 @router.post("/profiles")
-async def save_plugin(payload: McpProfileRequest, request: Request,
-                      runtime: ApplicationRuntime = Depends(get_runtime)) -> dict:
+async def save_plugin(
+    payload: McpProfileRequest, request: Request, runtime: ApplicationRuntime = Depends(get_runtime)
+) -> dict:
     """保存插件配置并返回脱敏后的管理列表。"""
     _check_editor(request, runtime)
     try:
@@ -60,8 +61,9 @@ async def save_plugin(payload: McpProfileRequest, request: Request,
 
 
 @router.post("/profiles/test")
-async def test_plugin(payload: McpProfileRequest, request: Request,
-                      runtime: ApplicationRuntime = Depends(get_runtime)) -> dict:
+async def test_plugin(
+    payload: McpProfileRequest, request: Request, runtime: ApplicationRuntime = Depends(get_runtime)
+) -> dict:
     """测试保存前后的配置，返回发现的工具名称。"""
     _check_editor(request, runtime)
     try:
@@ -75,8 +77,9 @@ async def test_plugin(payload: McpProfileRequest, request: Request,
 
 
 @router.delete("/profiles/{profile_id}")
-async def delete_plugin(profile_id: str, request: Request,
-                        runtime: ApplicationRuntime = Depends(get_runtime)) -> dict:
+async def delete_plugin(
+    profile_id: str, request: Request, runtime: ApplicationRuntime = Depends(get_runtime)
+) -> dict:
     """删除网页管理的插件配置。"""
     _check_editor(request, runtime)
     try:
@@ -127,4 +130,3 @@ async def disconnect_mcp(runtime: ApplicationRuntime = Depends(get_runtime)) -> 
     await runtime.mcp.disconnect()
     await runtime.sync_mcp_tools()
     return runtime.mcp.state()
-

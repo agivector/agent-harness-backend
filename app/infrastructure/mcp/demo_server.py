@@ -26,21 +26,31 @@ def main() -> None:
             continue
         method = message.get("method")
         if method == "initialize":
-            respond(message["id"], {
-                "protocolVersion": "2024-11-05",
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "echo-demo", "version": "0.1"},
-            })
-        elif method == "tools/list":
-            respond(message["id"], {"tools": [{
-                "name": "echo",
-                "description": "原样返回输入文本",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {"text": {"type": "string"}},
-                    "required": ["text"],
+            respond(
+                message["id"],
+                {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "echo-demo", "version": "0.1"},
                 },
-            }]})
+            )
+        elif method == "tools/list":
+            respond(
+                message["id"],
+                {
+                    "tools": [
+                        {
+                            "name": "echo",
+                            "description": "原样返回输入文本",
+                            "inputSchema": {
+                                "type": "object",
+                                "properties": {"text": {"type": "string"}},
+                                "required": ["text"],
+                            },
+                        }
+                    ]
+                },
+            )
         elif method == "tools/call":
             text = str((message.get("params") or {}).get("arguments", {}).get("text", ""))
             respond(message["id"], {"content": [{"type": "text", "text": text}]})
@@ -48,4 +58,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

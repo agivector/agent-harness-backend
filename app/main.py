@@ -59,4 +59,3 @@ app.include_router(chat.router)
 app.include_router(sessions.router)
 app.include_router(models.router)
 app.include_router(mcp.router)
-

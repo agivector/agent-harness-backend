@@ -27,27 +27,45 @@ async def mcp(request: Request):
         return Response(status_code=202)
     if method == "initialize":
         return Response(
-            json.dumps({"jsonrpc": "2.0", "id": payload["id"], "result": {
-                "protocolVersion": "2025-03-26",
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "fixture", "version": "1"},
-            }}),
+            json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": payload["id"],
+                    "result": {
+                        "protocolVersion": "2025-03-26",
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "fixture", "version": "1"},
+                    },
+                }
+            ),
             media_type="application/json",
             headers={"Mcp-Session-Id": "fixture-session"},
         )
     if method == "tools/list":
-        return {"jsonrpc": "2.0", "id": payload["id"], "result": {"tools": [{
-            "name": "echo",
-            "description": "只读回显",
-            "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}},
-        }]}}
+        return {
+            "jsonrpc": "2.0",
+            "id": payload["id"],
+            "result": {
+                "tools": [
+                    {
+                        "name": "echo",
+                        "description": "只读回显",
+                        "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}},
+                    }
+                ]
+            },
+        }
     if method == "tools/call":
         value = payload["params"]["arguments"]["text"]
         if value == "后台会话":
             await asyncio.sleep(2.5)
-        result = {"jsonrpc": "2.0", "id": payload["id"], "result": {
-            "content": [{"type": "text", "text": value}],
-        }}
+        result = {
+            "jsonrpc": "2.0",
+            "id": payload["id"],
+            "result": {
+                "content": [{"type": "text", "text": value}],
+            },
+        }
         return Response("data: " + json.dumps(result) + "\n\n", media_type="text/event-stream")
     raise HTTPException(status_code=400)
 

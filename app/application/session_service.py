@@ -56,6 +56,7 @@ class SessionStore:
 
     当前使用 JSON 做轻量持久化；后续可以通过 Repository 接口替换为数据库。
     """
+
     def __init__(
         self,
         repository: SessionRepository,
@@ -155,7 +156,9 @@ class SessionStore:
             if not self.sessions:
                 session = self._new_session()
                 self.sessions[session.id] = session
-        logger.info("session_deleted session_id=%s existed=%s count=%d", session_id, existed, len(self.sessions))
+        logger.info(
+            "session_deleted session_id=%s existed=%s count=%d", session_id, existed, len(self.sessions)
+        )
         return existed
 
     def touch(self, session: Session, user_message: str) -> None:
@@ -182,4 +185,3 @@ class SessionStore:
     def harnesses(self) -> List[AgentHarness]:
         """返回所有会话的 Harness，供模型和 MCP 热更新使用。"""
         return [session.harness for session in self.sessions.values()]
-

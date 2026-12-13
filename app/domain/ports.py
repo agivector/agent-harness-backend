@@ -51,4 +51,3 @@ class ChatModel(ABC):
         on_delta: DeltaCallback,
     ) -> ChatResponse:
         """流式调用模型，并通过回调逐段交付文本。"""
-

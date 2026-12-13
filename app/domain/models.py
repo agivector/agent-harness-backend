@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional
 @dataclass
 class ToolCall:
     """模型发起的一次结构化工具调用。"""
+
     id: str
     name: str
     arguments: str = "{}"
@@ -21,6 +22,7 @@ class ToolCall:
 @dataclass
 class Message:
     """Agent 内部统一使用的消息对象，可转换成 OpenAI 兼容协议格式。"""
+
     role: str
     content: str = ""
     tool_calls: List[ToolCall] = field(default_factory=list)
@@ -75,6 +77,7 @@ class Message:
 @dataclass
 class ChatResponse:
     """一次模型调用的完整结果，包含文本、工具调用和 Token 用量。"""
+
     content: str
     tool_calls: List[ToolCall] = field(default_factory=list)
     total_tokens: int = -1
@@ -85,4 +88,3 @@ class ChatResponse:
     def has_tool_calls(self) -> bool:
         """判断模型响应是否要求宿主执行工具。"""
         return bool(self.tool_calls)
-

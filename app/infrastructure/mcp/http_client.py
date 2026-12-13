@@ -25,7 +25,9 @@ class HttpMcpClient:
         self.url = profile.url
         self._client = httpx.AsyncClient(
             headers={**profile.headers, "Accept": "application/json, text/event-stream"},
-            timeout=12, follow_redirects=False, trust_env=False,
+            timeout=12,
+            follow_redirects=False,
+            trust_env=False,
         )
         self._next_id = 0
         self._tools: list[dict] = []
@@ -40,11 +42,14 @@ class HttpMcpClient:
         """协商协议，发出初始化通知并获取工具清单。"""
         client = cls(profile)
         try:
-            protocol = await client._post("initialize", {
-                "protocolVersion": PROTOCOL,
-                "capabilities": {},
-                "clientInfo": {"name": "Agent Harness", "version": "0.1.0"},
-            })
+            protocol = await client._post(
+                "initialize",
+                {
+                    "protocolVersion": PROTOCOL,
+                    "capabilities": {},
+                    "clientInfo": {"name": "Agent Harness", "version": "0.1.0"},
+                },
+            )
             version = protocol.get("protocolVersion")
             if version not in {PROTOCOL, "2025-06-18", "2025-11-25"}:
                 raise ValueError("远程 MCP 返回了不支持的协议版本。")
@@ -108,9 +113,13 @@ class HttpMcpClient:
     def schemas(self) -> list[dict]:
         """将远程工具描述转换成内部格式。"""
         return [
-            {"name": item["name"], "description": item.get("description") or "",
-             "parameters": item.get("inputSchema") or {"type": "object"}}
-            for item in self._tools if isinstance(item, dict) and isinstance(item.get("name"), str)
+            {
+                "name": item["name"],
+                "description": item.get("description") or "",
+                "parameters": item.get("inputSchema") or {"type": "object"},
+            }
+            for item in self._tools
+            if isinstance(item, dict) and isinstance(item.get("name"), str)
         ]
 
     async def call_tool(self, name: str, arguments: dict) -> str:
@@ -120,8 +129,11 @@ class HttpMcpClient:
         except (ValueError, httpx.HTTPError, TimeoutError) as exc:
             logger.warning("mcp_http_tool_failed tool=%r error=%s", name, type(exc).__name__)
             return "远程 MCP 工具调用失败。"
-        text = "\n".join(str(item.get("text", "")) for item in result.get("content", [])
-                         if isinstance(item, dict) and item.get("type") == "text")
+        text = "\n".join(
+            str(item.get("text", ""))
+            for item in result.get("content", [])
+            if isinstance(item, dict) and item.get("type") == "text"
+        )
         if not text and result.get("structuredContent") is not None:
             text = json.dumps(result["structuredContent"], ensure_ascii=False)
         return ("[MCP 错误] " if result.get("isError") else "") + (text[:8000] or "(空结果)")

@@ -47,7 +47,10 @@ async def _run_chat(session: Session, payload: ChatRequest, emit: Emit) -> str:
 
 
 async def _finish_turn(
-    runtime: ApplicationRuntime, session: Session, message: str, answer: str,
+    runtime: ApplicationRuntime,
+    session: Session,
+    message: str,
+    answer: str,
 ) -> Dict[str, Any]:
     """生成两种协议共用的回合结果，并将已完成的对话保存到仓储。"""
     runtime.sessions.touch(session, message)
@@ -66,7 +69,9 @@ async def _finish_turn(
         await runtime.sessions.save()
     logger.info(
         "chat_finished session_id=%s answer_chars=%d duration_ms=%d",
-        session.id, len(answer), result["durationMs"],
+        session.id,
+        len(answer),
+        result["durationMs"],
     )
     return result
 
@@ -129,7 +134,9 @@ async def chat_stream(
                 await emit("error", {"message": "会话已删除，请刷新会话列表。"})
                 return
             logger.info("chat_started session_id=%s input_chars=%d", session.id, len(payload.message))
-            with trace_turn(runtime.langfuse, session.id, "sse", runtime.settings.langfuse_capture_mode) as turn:
+            with trace_turn(
+                runtime.langfuse, session.id, "sse", runtime.settings.langfuse_capture_mode
+            ) as turn:
                 turn.capture(input=payload.message)
                 try:
                     answer = await _run_chat(session, payload, emit)
@@ -205,4 +212,3 @@ async def deny_tool(
         runtime.guardrails.allow(payload.tool)
     logger.info("tool_permission_changed tool=%s denied=%s", payload.tool, payload.deny)
     return runtime.guardrails.snapshot()
-

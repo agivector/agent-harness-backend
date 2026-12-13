@@ -25,7 +25,8 @@ class McpProfile:
     def public(self, profile_id: str) -> dict:
         """返回可回填表单的配置，敏感值保持为空。"""
         return {
-            "id": profile_id, "label": self.label,
+            "id": profile_id,
+            "label": self.label,
             "transport": "http" if self.url else "stdio",
             "url": self.url,
             "command": self.argv[0] if self.argv else "",
@@ -72,8 +73,17 @@ def parse_profile(name: str, entry: dict, previous: McpProfile | None = None) ->
             raise ValueError("请填写有效的 MCP URL。")
         old_headers = previous.headers if previous and previous.url == url else {}
         headers = _fields(entry.get("headers", {}), old_headers)
-        reserved = {"host", "connection", "content-length", "transfer-encoding", "content-type",
-                    "accept", "mcp-session-id", "mcp-protocol-version", "proxy-authorization"}
+        reserved = {
+            "host",
+            "connection",
+            "content-length",
+            "transfer-encoding",
+            "content-type",
+            "accept",
+            "mcp-session-id",
+            "mcp-protocol-version",
+            "proxy-authorization",
+        }
         if any(key.lower() in reserved for key in headers):
             raise ValueError("Header 包含由协议管理的字段。")
         if len({key.lower() for key in headers}) != len(headers):
@@ -117,7 +127,9 @@ def save_profiles(path: Path, profiles: dict[str, McpProfile]) -> None:
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
         temporary = Path(stream.name)
     try:
-        temporary.write_text(json.dumps({"mcpServers": entries}, ensure_ascii=False, indent=2), encoding="utf-8")
+        temporary.write_text(
+            json.dumps({"mcpServers": entries}, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)

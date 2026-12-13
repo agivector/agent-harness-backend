@@ -51,6 +51,7 @@ async def test_optional_sdk_and_export_failure(tmp_path, monkeypatch):
 
 async def test_usage_without_choices():
     """兼容最后一帧没有 choices、零用量和缺失用量。"""
+
     async def emit(text):
         pass
 
@@ -73,8 +74,11 @@ async def traced(tmp_path):
     exporter = InMemorySpanExporter()
     runtime = ApplicationRuntime(replace(settings, data_dir=tmp_path, workspace_root=tmp_path))
     runtime.langfuse = langfuse.Langfuse(
-        base_url="http://127.0.0.1:1", public_key="pk-lf-" + uuid.uuid4().hex,
-        secret_key="sk-lf-fake", tracer_provider=TracerProvider(), span_exporter=exporter,
+        base_url="http://127.0.0.1:1",
+        public_key="pk-lf-" + uuid.uuid4().hex,
+        secret_key="sk-lf-fake",  # pragma: allowlist secret
+        tracer_provider=TracerProvider(),
+        span_exporter=exporter,
     )
     await runtime.start()
     try:
@@ -128,7 +132,10 @@ async def test_failure_does_not_capture_exception(traced, monkeypatch, failure):
     if failure == "model.chat":
         monkeypatch.setattr(runtime.current_model, "chat_stream", fail)
     with pytest.raises(HTTPException):
-        await chat(ChatRequest(message="PRIVATE", pluginIds=["PRIVATE"] if failure == "plugin.connect" else []), runtime)
+        await chat(
+            ChatRequest(message="PRIVATE", pluginIds=["PRIVATE"] if failure == "plugin.connect" else []),
+            runtime,
+        )
     spans = finished(runtime, exporter)
     expected = {failure, "agent.chat"}
     if failure == "model.chat":
@@ -164,12 +171,14 @@ async def test_disconnect_and_cancel(traced, monkeypatch):
 @pytest.mark.parametrize("decision", ["denied", "timeout", "success"])
 async def test_subagent_approval(traced, monkeypatch, decision):
     runtime, exporter = traced
-    replies = iter([
-        ChatResponse("", [ToolCall("1", "subagent", '{"task":"PRIVATE"}')]),
-        ChatResponse("", [ToolCall("2", "run_command", '{"command":"printf PRIVATE"}')]),
-        ChatResponse("PRIVATE", total_tokens=9, input_tokens=6, output_tokens=3),
-        ChatResponse("ok"),
-    ])
+    replies = iter(
+        [
+            ChatResponse("", [ToolCall("1", "subagent", '{"task":"PRIVATE"}')]),
+            ChatResponse("", [ToolCall("2", "run_command", '{"command":"printf PRIVATE"}')]),
+            ChatResponse("PRIVATE", total_tokens=9, input_tokens=6, output_tokens=3),
+            ChatResponse("ok"),
+        ]
+    )
 
     async def model(*args):
         return next(replies)
@@ -255,10 +264,14 @@ async def test_subprocess_environment(tmp_path, monkeypatch):
 def test_debug_redaction_and_limits():
     """同时覆盖 JSON 参数、自由文本与截断，不能改变真实业务对象。"""
     original = {
-        "apiKey": "PRIVATE", "headers": {"X-Test": "PRIVATE"},
-        "args": [{"arguments": '{"password":"PRIVATE","number":42}'}],
-        "text": "Authorization: Bearer PRIVATE", "nested": {"Cookie": "PRIVATE"},
-        "token": "PRIVATE", "key": "sk-PRIVATE", "message": "密钥：PRIVATE",
+        "apiKey": "PRIVATE",  # pragma: allowlist secret
+        "headers": {"X-Test": "PRIVATE"},
+        "args": [{"arguments": '{"password":"PRIVATE","number":42}'}],  # pragma: allowlist secret
+        "text": "Authorization: Bearer PRIVATE",
+        "nested": {"Cookie": "PRIVATE"},
+        "token": "PRIVATE",  # pragma: allowlist secret
+        "key": "sk-PRIVATE",
+        "message": "密钥：PRIVATE",
         "long": "测" * 20000,
     }
     state = Observation(debug=True)
@@ -267,7 +280,7 @@ def test_debug_redaction_and_limits():
     assert "42" in state.content["input"]
     assert state.content["input"].endswith("[已截断]")
     assert state.content["output"] == {"result": "72"}
-    assert original["apiKey"] == "PRIVATE"
+    assert original["apiKey"] == "PRIVATE"  # pragma: allowlist secret
     state.capture(output=object())
     assert state.content["output"] == {"result": "72"}
 
@@ -275,6 +288,7 @@ def test_debug_redaction_and_limits():
 @pytest.mark.parametrize("mode,expected", [("debug", "debug"), ("other", "metadata"), ("", "metadata")])
 def test_config_mode(monkeypatch, mode, expected):
     from app.shared.config import load_settings
+
     monkeypatch.setenv("LANGFUSE_CAPTURE_MODE", mode)
     assert load_settings().langfuse_capture_mode == expected
 
@@ -335,12 +349,13 @@ async def test_debug_does_not_leak_to_parallel_metadata(traced):
         with trace_turn(runtime.langfuse, mode, "json", mode):
             await asyncio.sleep(0)
             with observe("example") as step:
-                step.capture(input={"task": "demo", "password": "PRIVATE"})
+                step.capture(input={"task": "demo", "password": "PRIVATE"})  # pragma: allowlist secret
 
     await asyncio.gather(run("debug"), run("metadata"))
     runtime.langfuse.flush()
-    items = {s.attributes["session.id"]: s.attributes for s in exporter.get_finished_spans()
-             if s.name == "example"}
+    items = {
+        s.attributes["session.id"]: s.attributes for s in exporter.get_finished_spans() if s.name == "example"
+    }
     assert "demo" in items["debug"]["langfuse.observation.input"]
     assert "PRIVATE" not in str(items)
     assert "langfuse.observation.input" not in items["metadata"]

@@ -27,9 +27,14 @@ def create_client(enabled: bool) -> Any:
     """仅在显式启用且目标地址和两项凭据齐备时加载可选依赖。"""
     if not enabled:
         return None
-    if not all(os.getenv(key, "").strip() for key in (
-        "LANGFUSE_BASE_URL", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY",
-    )):
+    if not all(
+        os.getenv(key, "").strip()
+        for key in (
+            "LANGFUSE_BASE_URL",
+            "LANGFUSE_PUBLIC_KEY",
+            "LANGFUSE_SECRET_KEY",
+        )
+    ):
         logger.warning("langfuse_disabled reason=incomplete_config")
         return None
     try:
@@ -73,7 +78,9 @@ class Observation:
             "output": response.output_tokens,
             "total": response.total_tokens,
         }
-        self.usage = {key: value for key, value in counts.items() if type(value) is int and value >= 0} or None
+        self.usage = {
+            key: value for key, value in counts.items() if type(value) is int and value >= 0
+        } or None
 
 
 _current: ContextVar[Observation | None] = ContextVar("debug_observation", default=None)
@@ -90,8 +97,15 @@ def capture_model_request(payload: dict, messages: list[Message] | None = None) 
 
 
 @contextmanager
-def observe(name: str, kind: str = "span", *, session_id: str | None = None,
-            model: str | None = None, debug: bool = False, **metadata: str | int) -> Iterator[Observation]:
+def observe(
+    name: str,
+    kind: str = "span",
+    *,
+    session_id: str | None = None,
+    model: str | None = None,
+    debug: bool = False,
+    **metadata: str | int,
+) -> Iterator[Observation]:
     """嵌套计时，显式关闭上下文，避免 SDK 自动采集业务异常和堆栈。"""
     state = Observation()
     client = _client.get()
@@ -104,11 +118,20 @@ def observe(name: str, kind: str = "span", *, session_id: str | None = None,
     try:
         # 模型标识只接受常见名称格式，避免上传误填的 URL 或凭据。
         options = {}
-        if model and re.fullmatch(r"[a-zA-Z0-9_.:/-]{1,128}", model) and not model.startswith(("sk-", "pk-")) and "://" not in model:
+        if (
+            model
+            and re.fullmatch(r"[a-zA-Z0-9_.:/-]{1,128}", model)
+            and not model.startswith(("sk-", "pk-"))
+            and "://" not in model
+        ):
             options["model"] = model
-        span = stack.enter_context(client.start_as_current_observation(
-            name=name, as_type=kind, **options,
-        ))
+        span = stack.enter_context(
+            client.start_as_current_observation(
+                name=name,
+                as_type=kind,
+                **options,
+            )
+        )
         if session_id is not None:
             from langfuse import propagate_attributes
 
@@ -140,18 +163,27 @@ def observe(name: str, kind: str = "span", *, session_id: str | None = None,
             with suppress(Exception):
                 # 教学模型的数字仅供本地 UI 演示，避免计入实际消耗。
                 usage = {"usage_details": state.usage} if state.usage and model != "mock" else {}
-                span.update(level=level, status_message=state.outcome,
-                            metadata={**metadata, "outcome": state.outcome}, **usage, **state.content)
+                span.update(
+                    level=level,
+                    status_message=state.outcome,
+                    metadata={**metadata, "outcome": state.outcome},
+                    **usage,
+                    **state.content,
+                )
         with suppress(Exception):
             stack.close()
 
 
 @contextmanager
-def trace_turn(client: Any, session_id: str, mode: str, capture_mode: str = "metadata") -> Iterator[Observation]:
+def trace_turn(
+    client: Any, session_id: str, mode: str, capture_mode: str = "metadata"
+) -> Iterator[Observation]:
     """在实际执行回合的任务内绑定客户端，并在保存后结束根节点。"""
     token = _client.set(client)
     try:
-        with observe("agent.chat", "agent", session_id=session_id, mode=mode, debug=capture_mode == "debug") as turn:
+        with observe(
+            "agent.chat", "agent", session_id=session_id, mode=mode, debug=capture_mode == "debug"
+        ) as turn:
             yield turn
     finally:
         _client.reset(token)

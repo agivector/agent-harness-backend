@@ -71,7 +71,10 @@ def _trace(events: list[dict]) -> list[dict]:
         detail = event.get("detail") or ""
         record = {"kind": kind, "title": event["label"], "detail": detail}
         if kind == "tool_call":
-            current_tool = {"toolId": f"legacy_{len(result)}", "tool": detail.split()[0] if detail.strip() else "工具"}
+            current_tool = {
+                "toolId": f"legacy_{len(result)}",
+                "tool": detail.split()[0] if detail.strip() else "工具",
+            }
             result.append({**record, "kind": "tool_plan", "data": current_tool})
             record["data"] = current_tool
         elif kind == "tool_result" and current_tool:
@@ -95,8 +98,10 @@ def _session(entry: dict) -> dict:
         last_answer["trace"] = trace
     created = int(entry["createdAt"])
     return {
-        "id": _import_id(entry), "title": entry.get("title") or "导入的会话",
-        "createdAt": created, "updatedAt": int(entry.get("updatedAt", created)),
+        "id": _import_id(entry),
+        "title": entry.get("title") or "导入的会话",
+        "createdAt": created,
+        "updatedAt": int(entry.get("updatedAt", created)),
         "historySize": len(history),
         "harness": {
             "history": history,
@@ -104,8 +109,12 @@ def _session(entry: dict) -> dict:
             "trace": trace,
             "context": _context(entry.get("context")),
             "ctxTimeline": [
-                {"turn": item["turn"], "tokens": item["tokens"], "messages": item.get("msgs", 0),
-                 "compacted": bool(item.get("compact"))}
+                {
+                    "turn": item["turn"],
+                    "tokens": item["tokens"],
+                    "messages": item.get("msgs", 0),
+                    "compacted": bool(item.get("compact")),
+                }
                 for item in entry.get("ctxTimeline", [])
             ],
             "lastCompact": entry.get("lastCompact"),
@@ -116,7 +125,8 @@ def _session(entry: dict) -> dict:
 def _profile(entry: dict, include_key: bool) -> dict:
     """转换模型档案为可保存的字段，默认省略凭据。"""
     return {
-        "id": _import_id(entry), "name": str(entry.get("name") or entry.get("model") or "导入的模型"),
+        "id": _import_id(entry),
+        "name": str(entry.get("name") or entry.get("model") or "导入的模型"),
         "base_url": str(entry.get("baseUrl") or ""),
         "endpoint": str(entry.get("endpoint") or "/chat/completions"),
         "model": str(entry.get("model") or "mock"),
@@ -150,8 +160,12 @@ def _atomic_write(path: Path, content: bytes) -> None:
 
 
 def import_data(
-    destination: Path, *, sessions: Path | None = None, profiles: Path | None = None,
-    apply: bool = False, include_keys: bool = False,
+    destination: Path,
+    *,
+    sessions: Path | None = None,
+    profiles: Path | None = None,
+    apply: bool = False,
+    include_keys: bool = False,
 ) -> dict[str, int | bool]:
     """先校验来源和目标，再预览或备份并写入有新增记录的文件。"""
     if sessions is None and profiles is None:
@@ -163,7 +177,8 @@ def import_data(
     pending = {}
     report = {"applied": apply}
     for key, source, filename in (
-        ("sessions", sessions, "sessions.json"), ("profiles", profiles, "model-profiles.json"),
+        ("sessions", sessions, "sessions.json"),
+        ("profiles", profiles, "model-profiles.json"),
     ):
         if source is None:
             continue
@@ -201,7 +216,10 @@ def main() -> None:
     args = parser.parse_args()
     try:
         report = import_data(
-            args.data_dir, sessions=args.sessions, profiles=args.profiles, apply=args.apply,
+            args.data_dir,
+            sessions=args.sessions,
+            profiles=args.profiles,
+            apply=args.apply,
             include_keys=args.include_api_keys,
         )
     except (ValueError, OSError, KeyError, TypeError, AttributeError) as exc:

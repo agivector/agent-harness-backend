@@ -75,9 +75,9 @@ class CommandModel(ChatModel):
             text = "命令处理结果：" + messages[-1].content
             await on_delta(text)
             return ChatResponse(text)
-        return ChatResponse("", [ToolCall("call_test", "run_command", json.dumps({
-            "command": "python3 -c 'print(7)'"
-        }))])
+        return ChatResponse(
+            "", [ToolCall("call_test", "run_command", json.dumps({"command": "python3 -c 'print(7)'"}))]
+        )
 
 
 @pytest.mark.asyncio
@@ -129,31 +129,35 @@ async def test_subagent_uses_parent_tool_observation_flow(tmp_path: Path) -> Non
 
     guardrails = Guardrails()
     guardrails.deny("calculator")
-    harness = AgentHarness(make_settings(tmp_path), DelegatingModel(), guardrails, Skills(), ApprovalManager(), McpManager())
+    harness = AgentHarness(
+        make_settings(tmp_path), DelegatingModel(), guardrails, Skills(), ApprovalManager(), McpManager()
+    )
 
     async def emit(event, data):
         """网关外的单元测试直接检查保存的轨迹。"""
         pass
 
     await harness.chat("委派任务", emit)
-    child_events = [
-        event for event in harness.last_trace if event.get("data", {}).get("toolId") == "compute"
-    ]
+    child_events = [event for event in harness.last_trace if event.get("data", {}).get("toolId") == "compute"]
     assert [event["kind"] for event in child_events] == ["tool_plan", "tool_result"]
     assert "禁用" in child_events[-1]["data"]["observation"]
 
 
 def test_compacted_legacy_context_restores_without_showing_summary_as_user_message(tmp_path: Path) -> None:
     """旧存档的摘要继续进入模型上下文，原有用户和助手消息仍可查看。"""
-    harness = AgentHarness(make_settings(tmp_path), MockChatModel(), Guardrails(), Skills(), ApprovalManager(), McpManager())
-    harness.restore({
-        "history": [
-            {"role": "user", "content": "[对话摘要]\n旧消息的摘要"},
-            {"role": "user", "content": "保留下来的问题"},
-            {"role": "assistant", "content": "保留下来的回答"},
-        ],
-        "lastCompact": {"mode": "summary", "before": 18, "after": 3},
-    })
+    harness = AgentHarness(
+        make_settings(tmp_path), MockChatModel(), Guardrails(), Skills(), ApprovalManager(), McpManager()
+    )
+    harness.restore(
+        {
+            "history": [
+                {"role": "user", "content": "[对话摘要]\n旧消息的摘要"},
+                {"role": "user", "content": "保留下来的问题"},
+                {"role": "assistant", "content": "保留下来的回答"},
+            ],
+            "lastCompact": {"mode": "summary", "before": 18, "after": 3},
+        }
+    )
     assert [message.content for message in harness.history] == ["保留下来的问题", "保留下来的回答"]
     assert harness.context_history[0].content == "[对话摘要]\n旧消息的摘要"
     harness.restore(harness.snapshot())
@@ -161,4 +165,3 @@ def test_compacted_legacy_context_restores_without_showing_summary_as_user_messa
     assert harness.state()["contextHistorySize"] == 3
     harness.reset()
     assert not harness.history and not harness.context_history
-

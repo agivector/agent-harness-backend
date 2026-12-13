@@ -37,6 +37,7 @@ class PluginUnavailableError(RuntimeError):
 
 class McpClient:
     """单个 MCP Server 的异步客户端适配器。"""
+
     def __init__(self, name: str, process: asyncio.subprocess.Process) -> None:
         """保存子进程和 JSON-RPC 请求序号。"""
         self.name = name
@@ -62,11 +63,14 @@ class McpClient:
         client = cls(name, process)
         try:
             async with asyncio.timeout(12):
-                initialized = await client.request("initialize", {
-                    "protocolVersion": PROTOCOL_VERSION,
-                    "capabilities": {},
-                    "clientInfo": {"name": "Agent Harness", "version": "0.1.0"},
-                })
+                initialized = await client.request(
+                    "initialize",
+                    {
+                        "protocolVersion": PROTOCOL_VERSION,
+                        "capabilities": {},
+                        "clientInfo": {"name": "Agent Harness", "version": "0.1.0"},
+                    },
+                )
                 if not initialized or initialized.get("protocolVersion") != PROTOCOL_VERSION:
                     raise ValueError("MCP 服务未接受当前协议版本")
                 await client.notify("notifications/initialized", {})
@@ -74,7 +78,8 @@ class McpClient:
                 if not isinstance(listed, dict) or not isinstance(listed.get("tools"), list):
                     raise ValueError("MCP 服务未返回有效的工具清单")
                 client.remote_tools = [
-                    item for item in listed["tools"]
+                    item
+                    for item in listed["tools"]
                     if isinstance(item, dict) and isinstance(item.get("name"), str) and item["name"]
                 ]
         except BaseException:
@@ -92,11 +97,13 @@ class McpClient:
         """把 MCP inputSchema 转换为本地 Tool 使用的参数结构。"""
         result = []
         for item in self.remote_tools:
-            result.append({
-                "name": str(item.get("name", "")),
-                "description": str(item.get("description", "")),
-                "parameters": item.get("inputSchema") or {"type": "object", "properties": {}},
-            })
+            result.append(
+                {
+                    "name": str(item.get("name", "")),
+                    "description": str(item.get("description", "")),
+                    "parameters": item.get("inputSchema") or {"type": "object", "properties": {}},
+                }
+            )
         return result
 
     async def call_tool(self, name: str, arguments: Dict[str, Any]) -> str:
@@ -110,20 +117,26 @@ class McpClient:
             if isinstance(item, dict) and item.get("type") == "text":
                 parts.append(str(item.get("text", "")))
         text = "\n".join(parts) or "(空结果)"
-        logger.info("mcp_tool_finished tool=%s result_chars=%d error=%s", name, len(text), bool(result.get("isError")))
+        logger.info(
+            "mcp_tool_finished tool=%s result_chars=%d error=%s", name, len(text), bool(result.get("isError"))
+        )
         return "[MCP 错误] " + text if result.get("isError") else text
 
-    async def request(self, method: str, params: Dict[str, Any], timeout: float = 30.0) -> Optional[Dict[str, Any]]:
+    async def request(
+        self, method: str, params: Dict[str, Any], timeout: float = 30.0
+    ) -> Optional[Dict[str, Any]]:
         """发送一个 JSON-RPC 请求，并等待相同 id 的响应。"""
         async with self._lock, asyncio.timeout(timeout):
             request_id = self._next_id
             self._next_id += 1
-            await self._write({
-                "jsonrpc": "2.0",
-                "id": request_id,
-                "method": method,
-                "params": params,
-            })
+            await self._write(
+                {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "method": method,
+                    "params": params,
+                }
+            )
             while True:
                 line = await self.process.stdout.readline()
                 if not line:
@@ -174,8 +187,13 @@ class McpClient:
 
 class McpManager:
     """应用级 MCP 门面，同一时间管理一个外部 MCP Server。"""
-    def __init__(self, configured_command: str = "", profile_path: Optional[Path] = None,
-                 allowed_http_urls: tuple[str, ...] = ()) -> None:
+
+    def __init__(
+        self,
+        configured_command: str = "",
+        profile_path: Optional[Path] = None,
+        allowed_http_urls: tuple[str, ...] = (),
+    ) -> None:
         """注册演示服务，外部服务由部署者配置文件提供。"""
         self.client: McpClient | HttpMcpClient | None = None
         self._active_id = ""
@@ -212,19 +230,32 @@ class McpManager:
         """仅连接部署者放行的端点或本机程序。"""
         if profile.url:
             parts = urlsplit(profile.url)
-            if (parts.scheme not in {"http", "https"} or not parts.hostname or parts.username is not None
-                    or parts.password is not None or parts.query or parts.fragment
-                    or profile.url not in self._allowed_http_urls):
+            if (
+                parts.scheme not in {"http", "https"}
+                or not parts.hostname
+                or parts.username is not None
+                or parts.password is not None
+                or parts.query
+                or parts.fragment
+                or profile.url not in self._allowed_http_urls
+            ):
                 raise PermissionError("此 URL 未在后端 MCP_HTTP_URLS 中放行。")
-        elif not any(profile.argv == item.argv and profile.env == item.env
-                     for item in self._operator.values() if not item.url):
+        elif not any(
+            profile.argv == item.argv and profile.env == item.env
+            for item in self._operator.values()
+            if not item.url
+        ):
             raise PermissionError("请先在后端 mcp-servers.json 中登记该 stdio 启动程序、参数与环境。")
 
     async def _open(self, name: str, profile: McpProfile) -> McpClient | HttpMcpClient:
         """按传输方式创建连接，并在创建前校验目标。"""
         try:
             self._check_target(profile)
-            client = await HttpMcpClient.connect(profile) if profile.url else await McpClient.connect(name, profile)
+            client = (
+                await HttpMcpClient.connect(profile)
+                if profile.url
+                else await McpClient.connect(name, profile)
+            )
         except Exception:
             if self._catalog().get(name) == profile:
                 self._connection_status[name] = (profile, "failed")
@@ -236,11 +267,19 @@ class McpManager:
     def catalog(self, *, editor: bool = False) -> list[dict]:
         """列出会话可选的插件，管理模式附带脱敏编辑字段。"""
         return [
-            {**(profile.public(name) if editor else {
-                "id": name, "label": profile.label,
-                "transport": "http" if profile.url else "stdio",
-            }), "editable": name in self._managed and name not in self._operator,
-             "status": self._status(name, profile)}
+            {
+                **(
+                    profile.public(name)
+                    if editor
+                    else {
+                        "id": name,
+                        "label": profile.label,
+                        "transport": "http" if profile.url else "stdio",
+                    }
+                ),
+                "editable": name in self._managed and name not in self._operator,
+                "status": self._status(name, profile),
+            }
             for name, profile in self._catalog().items()
         ]
 
@@ -273,7 +312,9 @@ class McpManager:
 
     async def test(self, name: str, entry: dict | None = None) -> list[str]:
         """使用已保存配置或临时表单测试连接，结束后释放资源。"""
-        profile = self._catalog()[name] if entry is None else parse_profile(name, entry, self._managed.get(name))
+        profile = (
+            self._catalog()[name] if entry is None else parse_profile(name, entry, self._managed.get(name))
+        )
         client = await self._open(name, profile)
         try:
             return [item["name"] for item in client.schemas()]
@@ -294,8 +335,12 @@ class McpManager:
                     try:
                         clients[name] = await self._open(name, profile)
                     except Exception as exc:
-                        logger.warning("mcp_turn_connect_failed plugin_id=%s error=%s", name, type(exc).__name__)
-                        raise PluginUnavailableError(name, profile.label, f"插件「{profile.label}」连接失败。") from exc
+                        logger.warning(
+                            "mcp_turn_connect_failed plugin_id=%s error=%s", name, type(exc).__name__
+                        )
+                        raise PluginUnavailableError(
+                            name, profile.label, f"插件「{profile.label}」连接失败。"
+                        ) from exc
             yield clients
         finally:
             await asyncio.gather(*(client.close() for client in clients.values()), return_exceptions=True)
@@ -304,7 +349,12 @@ class McpManager:
         """握手成功后替换旧连接，切换失败时继续保留旧服务。"""
         async with self._lock:
             profile = self._catalog()[server]
-            if self.client and self.client.alive and self._active_id == server and self._active_profile == profile:
+            if (
+                self.client
+                and self.client.alive
+                and self._active_id == server
+                and self._active_profile == profile
+            ):
                 return
             replacement = await self._open(server, profile)
             previous = self.client
@@ -334,4 +384,3 @@ class McpManager:
             "tools": [item["name"] for item in client.schemas()] if client else [],
             "servers": [{"id": name, "label": profile.label} for name, profile in self._catalog().items()],
         }
-

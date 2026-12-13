@@ -21,7 +21,7 @@ def _load_env_file(path: Path) -> None:
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, value = line.split("=", 1)
-        os.environ.setdefault(key.strip(), value.strip().strip('"\''))
+        os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
 
 
 @dataclass(frozen=True)
@@ -65,9 +65,11 @@ def load_settings() -> Settings:
     workspace_root = Path(os.getenv("WORKSPACE_ROOT", ".")).expanduser().resolve()
     data_dir.mkdir(parents=True, exist_ok=True)
     skills_dir.mkdir(parents=True, exist_ok=True)
-    origins = [item.strip() for item in os.getenv(
-        "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
-    ).split(",") if item.strip()]
+    origins = [
+        item.strip()
+        for item in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
+        if item.strip()
+    ]
     return Settings(
         langfuse_enabled=os.getenv("LANGFUSE_ENABLED", "").lower() == "true",
         langfuse_capture_mode="debug" if os.getenv("LANGFUSE_CAPTURE_MODE") == "debug" else "metadata",

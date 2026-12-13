@@ -39,10 +39,14 @@ def test_streaming_chat_emits_done_event(caplog) -> None:
     with TestClient(app) as client:
         session_id = client.post("/api/sessions").json()["session"]["id"]
         message = "请计算 8 * 9"
-        with client.stream("POST", "/api/chat/stream", json={
-            "sessionId": session_id,
-            "message": message,
-        }) as response:
+        with client.stream(
+            "POST",
+            "/api/chat/stream",
+            json={
+                "sessionId": session_id,
+                "message": message,
+            },
+        ) as response:
             body = "".join(response.iter_text())
         assert response.status_code == 200
         assert "event: tool" in body
@@ -84,7 +88,7 @@ def test_html_artifact_is_available_in_stream_and_restored_history(tmp_path, mon
         session.harness.model = HtmlWriter()
         response = client.post("/api/chat/stream", json={"sessionId": session.id, "message": "生成报告"})
         done = json.loads(response.text.split("event: done\ndata: ", 1)[1].splitlines()[0])
-        artifact, = done["artifacts"]
+        (artifact,) = done["artifacts"]
         assert artifact["path"] == "产物/报告.html"
         history = client.get("/api/history", params={"sessionId": session.id}).json()["history"]
         assert history[-1]["artifacts"] == done["artifacts"]
@@ -94,7 +98,7 @@ def test_html_artifact_is_available_in_stream_and_restored_history(tmp_path, mon
         assert "sandbox" in preview.headers["content-security-policy"]
         assert client.get(f"/api/sessions/unknown/html/{artifact['id']}").status_code == 404
         second = client.post("/api/chat", json={"sessionId": session.id, "message": "生成新版报告"}).json()
-        other, = second["artifacts"]
+        (other,) = second["artifacts"]
         second_url = f"/api/sessions/{session.id}/html/{other['id']}"
         assert other["id"] != artifact["id"]
         assert client.get(url).text == "<h1>生成报告</h1>"
@@ -102,7 +106,9 @@ def test_html_artifact_is_available_in_stream_and_restored_history(tmp_path, mon
 
         session.harness.model = MockChatModel()
         for turn in range(3, 10):
-            response = client.post("/api/chat", json={"sessionId": session.id, "message": f"继续讨论第 {turn} 轮"})
+            response = client.post(
+                "/api/chat", json={"sessionId": session.id, "message": f"继续讨论第 {turn} 轮"}
+            )
             assert response.status_code == 200
         state = response.json()["state"]
         assert state["lastCompact"]["before"] == 18
@@ -140,13 +146,20 @@ def test_model_probe_distinguishes_mock_and_missing_provider_credentials(tmp_pat
         assert not checks
         response = client.post("/api/model/test", json={"model": "mock"}).json()
         assert response["ok"] and response["mode"] == "mock"
-        profile = client.post("/api/model/profiles", json={**provider, "apiKey": "profile-fixture"}).json()["profile"]
+        profile = client.post("/api/model/profiles", json={**provider, "apiKey": "profile-fixture"}).json()[
+            "profile"
+        ]
         response = client.post("/api/model/test", json={**provider, "profileId": profile["id"]}).json()
         assert response["ok"] and response["mode"] == "provider"
-        assert checks[-1].api_key == "profile-fixture"
-        response = client.post("/api/model/test", json={
-            **provider, "baseUrl": "https://other.example.test/v1", "profileId": profile["id"],
-        }).json()
+        assert checks[-1].api_key == "profile-fixture"  # pragma: allowlist secret
+        response = client.post(
+            "/api/model/test",
+            json={
+                **provider,
+                "baseUrl": "https://other.example.test/v1",
+                "profileId": profile["id"],
+            },
+        ).json()
         assert not response["ok"] and len(checks) == 2
 
 
@@ -208,7 +221,9 @@ async def test_model_refresh_pins_active_turn_until_completion(tmp_path, monkeyp
             assert not closed.is_set()
             if messages[-1].role == "tool":
                 return ChatResponse(content="旧模型完成")
-            return ChatResponse(content="", tool_calls=[ToolCall("calculator-1", "calculator", '{"expression":"2+3"}')])
+            return ChatResponse(
+                content="", tool_calls=[ToolCall("calculator-1", "calculator", '{"expression":"2+3"}')]
+            )
 
         async def close(self) -> None:
             """记录旧客户端被释放的时间。"""
@@ -252,10 +267,14 @@ def test_session_manual_title_survives_reload_and_first_message(tmp_path, monkey
         payload = {"sessionId": session_id, "title": " 新对话 "}
         assert client.post("/api/sessions/rename", json=payload).json()["session"]["title"] == "新对话"
         assert client.post("/api/sessions/rename", json={**payload, "title": "  "}).status_code == 422
-        assert client.post("/api/sessions/rename", json={**payload, "sessionId": "unknown"}).status_code == 404
+        assert (
+            client.post("/api/sessions/rename", json={**payload, "sessionId": "unknown"}).status_code == 404
+        )
 
     with TestClient(app) as client:
-        assert client.post("/api/chat", json={"sessionId": session_id, "message": "首条消息"}).status_code == 200
+        assert (
+            client.post("/api/chat", json={"sessionId": session_id, "message": "首条消息"}).status_code == 200
+        )
         assert client.get("/api/sessions").json()["sessions"][0]["title"] == "新对话"
 
 
@@ -285,13 +304,20 @@ async def test_mcp_reload_custom_stdio_profile(tmp_path) -> None:
     await runtime.start()
     try:
         config = tmp_path / "mcp-servers.json"
-        config.write_text(json.dumps({"mcpServers": {
-            "local-echo": {
-                "name": "自定义回显",
-                "command": sys.executable,
-                "args": ["-m", "app.infrastructure.mcp.demo_server"],
-            },
-        }}), encoding="utf-8")
+        config.write_text(
+            json.dumps(
+                {
+                    "mcpServers": {
+                        "local-echo": {
+                            "name": "自定义回显",
+                            "command": sys.executable,
+                            "args": ["-m", "app.infrastructure.mcp.demo_server"],
+                        },
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
         await runtime.mcp.reload_profiles()
         await runtime.mcp.connect("local-echo")
         state = runtime.mcp.state()
@@ -311,9 +337,16 @@ def test_remote_mcp_uses_saved_header_only_for_selected_plugin(tmp_path, monkeyp
     endpoint = "https://mcp.example.test/mcp"
     import app.main as main
 
-    monkeypatch.setattr(main, "settings", replace(
-        settings, data_dir=tmp_path, mcp_http_urls=(endpoint,), mcp_admin_token="editor-fixture",
-    ))
+    monkeypatch.setattr(
+        main,
+        "settings",
+        replace(
+            settings,
+            data_dir=tmp_path,
+            mcp_http_urls=(endpoint,),
+            mcp_admin_token="editor-fixture",
+        ),
+    )
     calls = []
     original_client = httpx.AsyncClient
 
@@ -339,12 +372,19 @@ def test_remote_mcp_uses_saved_header_only_for_selected_plugin(tmp_path, monkeyp
             result = {"tools": [{"name": "echo", "inputSchema": {"type": "object"}}]}
         else:
             text = body["params"]["arguments"]["text"]
-            event = {"jsonrpc": "2.0", "id": body["id"], "result": {
-                "content": [{"type": "text", "text": text}],
-            }}
-            return httpx.Response(200, headers={"Content-Type": "text/event-stream"},
-                                  text=f"data: {json.dumps(event)}\n\n")
-        return httpx.Response(200, headers=headers, json={"jsonrpc": "2.0", "id": body["id"], "result": result})
+            event = {
+                "jsonrpc": "2.0",
+                "id": body["id"],
+                "result": {
+                    "content": [{"type": "text", "text": text}],
+                },
+            }
+            return httpx.Response(
+                200, headers={"Content-Type": "text/event-stream"}, text=f"data: {json.dumps(event)}\n\n"
+            )
+        return httpx.Response(
+            200, headers=headers, json={"jsonrpc": "2.0", "id": body["id"], "result": result}
+        )
 
     def fixture_client(**kwargs):
         """把远程 MCP 的 HTTP 传输替换为可断言的联调夹具。"""
@@ -352,14 +392,19 @@ def test_remote_mcp_uses_saved_header_only_for_selected_plugin(tmp_path, monkeyp
 
     monkeypatch.setattr(http_client.httpx, "AsyncClient", fixture_client)
     admin = {"X-MCP-Admin-Token": "editor-fixture"}
-    data = {"id": "remote", "config": {"name": "示例", "url": endpoint, "headers": {"Authorization": "Bearer fixture"}}}
+    data = {
+        "id": "remote",
+        "config": {"name": "示例", "url": endpoint, "headers": {"Authorization": "Bearer fixture"}},
+    }
     with TestClient(app) as client:
         assert client.post("/api/mcp/profiles", json=data).status_code == 403
         saved = client.post("/api/mcp/profiles", json=data, headers=admin)
         assert saved.status_code == 200
         assert "Bearer fixture" not in saved.text
         assert (tmp_path / "mcp-managed.json").stat().st_mode & 0o777 == 0o600
-        assert client.post("/api/mcp/profiles/test", json={"id": "remote"}, headers=admin).json() == {"tools": ["echo"]}
+        assert client.post("/api/mcp/profiles/test", json={"id": "remote"}, headers=admin).json() == {
+            "tools": ["echo"]
+        }
         no_plugin = client.post("/api/chat", json={"pluginIds": [], "message": "MCP 回显：隔离"})
         assert "Mock 模式" in no_plugin.json()["answer"]
         assert "tools/call" not in calls
@@ -393,7 +438,9 @@ def test_json_chat_and_clear_sessions() -> None:
         replacement = cleared.json()["session"]
         assert replacement["id"] != session_id
         assert replacement["historySize"] == 0
-        assert client.post("/api/chat", json={"sessionId": session_id, "message": "旧会话"}).status_code == 409
+        assert (
+            client.post("/api/chat", json={"sessionId": session_id, "message": "旧会话"}).status_code == 409
+        )
 
     with TestClient(app) as client:
         assert client.get("/api/sessions").json()["sessions"] == [replacement]
@@ -452,4 +499,3 @@ async def test_disconnected_chat_cancels_turn_before_updating_session(tmp_path, 
         assert session.harness.history == []
     finally:
         await runtime.close()
-

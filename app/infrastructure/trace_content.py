@@ -16,9 +16,7 @@ _FIELD = (
     r"cookie|headers?|credential|private[_-]?key|密码|口令|密钥|令牌"
 )
 _SENSITIVE = re.compile(_FIELD, re.I)
-_ASSIGNMENT = re.compile(
-    rf"""(?i)(?:{_FIELD})[\w-]*["']?\s*(?:[:=：]|\s+)\s*"""
-)
+_ASSIGNMENT = re.compile(rf"""(?i)(?:{_FIELD})[\w-]*["']?\s*(?:[:=：]|\s+)\s*""")
 _CREDENTIAL = re.compile(
     r"(?i)(?:\b(?:bearer|basic)\s+\S+|\b(?:sk|pk)-[a-z0-9_-]+|"
     r"eyJ[\w-]+\.[\w-]+\.[\w-]+|\b[a-z]{1,16}://\S+@\S+|-----BEGIN .*PRIVATE KEY-----)"
@@ -31,7 +29,9 @@ def _clean(value: Any, depth: int = 0) -> Any:
         return _MASK
     if isinstance(value, dict):
         return {
-            (_MASK if _CREDENTIAL.search(key) else key): _MASK if _SENSITIVE.search(key) else _clean(item, depth + 1)
+            (_MASK if _CREDENTIAL.search(key) else key): _MASK
+            if _SENSITIVE.search(key)
+            else _clean(item, depth + 1)
             for key, item in value.items()
         }
     if isinstance(value, list):
