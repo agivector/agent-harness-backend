@@ -1,22 +1,27 @@
-# Agent Harness Backend
+[English](README.en.md)　·　[本地启动](#本地启动)　·　[Vue 工作台](https://github.com/agivector/agent-harness-frontend)　·　[观测实战](docs/langfuse.md)　·　[MIT](LICENSE)
 
-[English](README.en.md)
+![Agent Harness Python 运行时 · AgentScope 调研中的工具调用、回答和执行观测](docs/images/workbench.png)
 
-> 作者：AGI|林溪  
-> 时间：2026-12-09  
-> 描述：可独立部署的 Python Agent Runtime 后端。
+**Agent Harness** 是用 Python 和 FastAPI 实现的智能体运行时。从一条消息出发，你可以跟着源码看模型怎样选工具、等待审批，再根据工具结果生成回复。
 
-Agent Harness 是用 Python 和 FastAPI 实现的智能体运行时。你可以从一条消息开始，跟着源码看模型如何选择工具、等待审批、处理工具结果，再生成回复。
+## 从工作台追到模型调用
 
-[Vue 工作台](https://github.com/agivector/agent-harness-frontend) · [本地启动](#本地启动) · [Langfuse 实战教程](docs/langfuse.md)
+**「AgentScope 2.0 进展如何？」** 上图是 [Vue 工作台](https://github.com/agivector/agent-harness-frontend) 中的回答和工具记录。展开下方同一任务的 Langfuse 链路，可以看到模型先发起两次 `web_fetch`，读取结果后又请求 `get_time`。
 
-## 一次真实对话的执行过程
+| 整轮耗时 | 累计用量 | 第一次模型调用 | 第二次模型调用 |
+| --- | --- | --- | --- |
+| **19.30 秒** | **约 6.1 万 Token** | 0.88 秒 · 1,631 Token | 1.18 秒 · 7,058 Token |
 
-用户问「AgentScope 2.0 进展如何？」。展开 Langfuse 中的 `agent.loop`，可以看到第一次模型调用后，Agent 连续两次调用 `web_fetch` 抓取网页。模型再次处理结果后，Agent 又调用了 `get_time` 查询时间。**整轮耗时 19.30 秒，多次模型调用累计消耗约 6.1 万 Token。**
+前两列统计完整回合，后两列只列出最初两次调用。截图中的版本信息来自当次模型回答。
 
-![Langfuse 实测截图，展示模型调用、网页抓取、耗时、Token 用量和回复](docs/images/langfuse-trace.png)
+<details>
+<summary><strong>展开查看同一任务的 Langfuse 执行链路</strong></summary>
 
-上图截取了调试模式下的部分链路，右侧是当次模型生成的回答。想亲手排查一次失败，可以跟着[计算器实战教程](docs/langfuse.md)跑两轮对话，观察为什么工具报错后，用户仍能收到完整回复。
+![Langfuse 中的模型调用、网页抓取和工具执行耗时](docs/images/langfuse-trace.png)
+
+</details>
+
+按执行顺序读源码，从[聊天入口](app/api/routes/chat.py)进入 [Agent Loop](app/application/agent_service.py)，再看[模型适配器](app/infrastructure/llm/client.py)和[观测模块](app/infrastructure/observability.py)。想自己跑一次，可以用[计算器实战教程](docs/langfuse.md)对比两轮结果，定位一次「聊天成功、工具失败」的原因。
 
 ## 产品能力
 
@@ -163,3 +168,4 @@ stdio 服务由部署者在 `DATA_DIR/mcp-servers.json` 中登记，默认位置
 
 本项目采用 [MIT 许可证](LICENSE)。
 
+维护者 **AGI|林溪**

@@ -1,20 +1,27 @@
-# Agent Harness Backend
+[简体中文](README.md)　·　[Quick start](#quick-start)　·　[Vue workbench](https://github.com/agivector/agent-harness-frontend/blob/main/README.en.md)　·　[Agent traces](docs/langfuse.md)　·　[MIT](LICENSE)
 
-[简体中文](README.md)
+![Agent Harness Python runtime · Tool calls and execution details for an AgentScope research task](docs/images/workbench.png)
 
-Agent Harness is a Python and FastAPI runtime for building and inspecting tool-using agents. Follow a message through the agent loop, inspect tool calls and approvals, and track model usage across a session.
+**Agent Harness** is a Python and FastAPI runtime for agents that use tools. Follow a request from the first model call through approvals, tool results and the final streamed answer.
 
-[Vue workbench](https://github.com/agivector/agent-harness-frontend) · [Quick start](#quick-start) · [Langfuse setup](#optional-langfuse-tracing)
+## From the workbench to a trace
 
-## A real task in Langfuse
+**“How far has AgentScope 2.0 progressed?”** The [Vue workbench](https://github.com/agivector/agent-harness-frontend/blob/main/README.en.md) above shows the answer and web requests. The Langfuse trace below shows when the model called `web_fetch`, returned to the loop and requested `get_time`.
 
-A user asked how far AgentScope 2.0 had progressed. The trace shows the model calling `web_fetch` twice, returning to the model, then checking the time with `get_time`. The full turn took **19.30 seconds** and used **about 61k tokens** across model calls.
+| Total time | Token usage | First model call | Second model call |
+| --- | --- | --- | --- |
+| **19.30 s** | **≈ 61k** | 0.88 s · 1,631 tokens | 1.18 s · 7,058 tokens |
 
-![Langfuse trace showing the agent loop, model usage, web requests and response](docs/images/langfuse-trace.png)
+These totals cover the full turn. The image shows part of the trace, and the answer reflects that particular run.
 
-The screenshot shows part of a debug trace. The answer is model output. To reproduce a smaller example, follow the [calculator walkthrough](docs/langfuse.md) and compare a successful calculation with division by zero. A tool can fail even when the chat returns a reply.
+<details>
+<summary><strong>Expand the Langfuse trace for this task</strong></summary>
 
-Maintained by **AGI|林溪**, Senior AI Engineer.
+![Langfuse trace showing model calls, web requests and tool execution](docs/images/langfuse-trace.png)
+
+</details>
+
+Follow [the chat route](app/api/routes/chat.py) → [the agent loop](app/application/agent_service.py) → [the model adapter](app/infrastructure/llm/client.py) → [the tracing code](app/infrastructure/observability.py). For an offline example, [compare two calculator calls](docs/langfuse.md) and see why a tool can fail even when the chat returns a reply.
 
 ## Features
 
@@ -93,3 +100,5 @@ Run `python -m pytest -q` for backend tests. See the Chinese reference docs for 
 ## License
 
 Released under the [MIT License](LICENSE).
+
+Maintained by **AGI|林溪**.
