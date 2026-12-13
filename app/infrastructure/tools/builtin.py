@@ -19,7 +19,7 @@ from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional
 
 import httpx
 
-from ...shared.config import Settings
+from ...shared.config import Settings, tool_environment
 
 
 ToolHandler = Callable[[Dict[str, Any]], Awaitable[str]]
@@ -279,6 +279,7 @@ def build_base_tools(settings: Settings) -> Toolbox:
                 process = await asyncio.create_subprocess_exec(
                     *argv,
                     cwd=str(workspace.root),
+                    env=tool_environment(),
                     stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.STDOUT,

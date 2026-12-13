@@ -78,6 +78,8 @@ class ChatResponse:
     content: str
     tool_calls: List[ToolCall] = field(default_factory=list)
     total_tokens: int = -1
+    input_tokens: int = -1
+    output_tokens: int = -1
 
     @property
     def has_tool_calls(self) -> bool:

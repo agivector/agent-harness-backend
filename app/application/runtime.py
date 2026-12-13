@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from contextlib import suppress
 from dataclasses import asdict
 from typing import Any, Dict
 
@@ -16,6 +18,7 @@ from ..domain.ports import ChatModel
 from ..domain.skills import Skills
 from ..infrastructure.llm.client import ModelConfig, ModelRegistry, create_model
 from ..infrastructure.mcp.stdio_client import McpManager
+from ..infrastructure.observability import create_client
 from ..infrastructure.persistence.json_session_repository import JsonSessionRepository
 from ..shared.config import Settings
 from .agent_service import AgentHarness, ApprovalManager
@@ -36,6 +39,7 @@ class ApplicationRuntime:
     def __init__(self, settings: Settings) -> None:
         """创建共享宿主组件，并通过 Factory 为每个会话提供独立 Harness。"""
         self.settings = settings
+        self.langfuse = create_client(settings.langfuse_enabled)
         self.guardrails = Guardrails(settings.max_input_length)
         self.skills = Skills.load(settings.skills_dir)
         self.approvals = ApprovalManager()
@@ -71,6 +75,9 @@ class ApplicationRuntime:
         """关闭外部连接和子进程。"""
         await self.mcp.disconnect()
         await self._model_lifecycle.retire(self.current_model)
+        if self.langfuse is not None:
+            with suppress(Exception):
+                await asyncio.to_thread(self.langfuse.shutdown)
         logger.info("runtime_closed")
 
     async def refresh_model(self) -> None:

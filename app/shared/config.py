@@ -43,6 +43,8 @@ class Settings:
     mcp_stdio_command: str = ""
     mcp_http_urls: tuple[str, ...] = ()
     mcp_admin_token: str = ""
+    langfuse_enabled: bool = False
+    langfuse_capture_mode: str = "metadata"
 
     @property
     def sessions_file(self) -> Path:
@@ -67,6 +69,8 @@ def load_settings() -> Settings:
         "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
     ).split(",") if item.strip()]
     return Settings(
+        langfuse_enabled=os.getenv("LANGFUSE_ENABLED", "").lower() == "true",
+        langfuse_capture_mode="debug" if os.getenv("LANGFUSE_CAPTURE_MODE") == "debug" else "metadata",
         host=os.getenv("APP_HOST", "127.0.0.1"),
         port=int(os.getenv("APP_PORT", "8090")),
         cors_origins=origins,
@@ -79,3 +83,7 @@ def load_settings() -> Settings:
         mcp_admin_token=os.getenv("MCP_ADMIN_TOKEN", ""),
     )
 
+
+def tool_environment() -> dict[str, str]:
+    """避免工具和 stdio 插件继承宿主的观测凭据。"""
+    return {key: value for key, value in os.environ.items() if not key.startswith("LANGFUSE_")}

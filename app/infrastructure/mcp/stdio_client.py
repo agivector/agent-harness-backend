@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import shlex
 import sys
 from contextlib import asynccontextmanager
@@ -17,6 +16,8 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional
 from urllib.parse import urlsplit
 
+from ...shared.config import tool_environment
+from ..observability import observe
 from .http_client import HttpMcpClient
 from .profiles import McpProfile, load_profiles, parse_profile, save_profiles
 
@@ -49,12 +50,14 @@ class McpClient:
         """启动 MCP 子进程并完成 initialize、initialized、tools/list 握手。"""
         if not profile.argv:
             raise ValueError("MCP 命令不能为空")
+        env = tool_environment()
+        env.pop("MODEL_API_KEY", None)
         process = await asyncio.create_subprocess_exec(
             *profile.argv,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
-            env={**{key: value for key, value in os.environ.items() if key != "MODEL_API_KEY"}, **profile.env},
+            env={**env, **profile.env},
         )
         client = cls(name, process)
         try:
@@ -283,15 +286,16 @@ class McpManager:
         catalog = self._catalog()
         clients = {}
         try:
-            for name in dict.fromkeys(names):
-                profile = catalog.get(name)
-                if profile is None:
-                    raise PluginUnavailableError(name, name, f"插件「{name}」已移除。")
-                try:
-                    clients[name] = await self._open(name, profile)
-                except Exception as exc:
-                    logger.warning("mcp_turn_connect_failed plugin_id=%s error=%s", name, type(exc).__name__)
-                    raise PluginUnavailableError(name, profile.label, f"插件「{profile.label}」连接失败。") from exc
+            for index, name in enumerate(dict.fromkeys(names), 1):
+                with observe("plugin.connect", index=index):
+                    profile = catalog.get(name)
+                    if profile is None:
+                        raise PluginUnavailableError(name, name, f"插件「{name}」已移除。")
+                    try:
+                        clients[name] = await self._open(name, profile)
+                    except Exception as exc:
+                        logger.warning("mcp_turn_connect_failed plugin_id=%s error=%s", name, type(exc).__name__)
+                        raise PluginUnavailableError(name, profile.label, f"插件「{profile.label}」连接失败。") from exc
             yield clients
         finally:
             await asyncio.gather(*(client.close() for client in clients.values()), return_exceptions=True)

@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
+from ..observability import capture_model_request
 from ...domain.models import ChatResponse, Message, ToolCall
 from ...domain.ports import ChatModel, DeltaCallback
 
@@ -77,6 +78,7 @@ class MockChatModel(ChatModel):
         on_delta: DeltaCallback,
     ) -> ChatResponse:
         """根据简单关键词模拟文本响应或工具调用。"""
+        capture_model_request({"tools": tools}, messages)
         last = messages[-1] if messages else Message.user("")
         if last.role == "tool":
             content = "工具执行完成：{}".format(last.content[:500])
@@ -158,6 +160,7 @@ class OpenAIChatModel(ChatModel):
     ) -> ChatResponse:
         """调用 SSE 接口，失败时对网络错误做一次短暂重试。"""
         payload = self._payload(messages, tools, True)
+        capture_model_request(payload)
         logger.info("llm_request_started model=%s messages=%d tools=%d", self.config.model, len(messages), len(tools))
         last_error: Optional[Exception] = None
         for attempt in range(2):
@@ -192,7 +195,7 @@ class OpenAIChatModel(ChatModel):
         """逐行解析 SSE，并按 tool_call.index 合并被拆散的函数参数。"""
         content: List[str] = []
         calls: Dict[int, Dict[str, str]] = {}
-        total_tokens = -1
+        counts = {}
         async for line in response.aiter_lines():
             line = line.strip()
             if not line or line.startswith(":") or not line.startswith("data:"):
@@ -205,8 +208,10 @@ class OpenAIChatModel(ChatModel):
             except json.JSONDecodeError:
                 continue
             usage = chunk.get("usage") or {}
-            if usage.get("total_tokens") is not None:
-                total_tokens = int(usage["total_tokens"])
+            for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+                value = usage.get(key)
+                if type(value) is int and value >= 0:
+                    counts[key] = value
             choices = chunk.get("choices") or []
             if not choices:
                 continue
@@ -234,7 +239,11 @@ class OpenAIChatModel(ChatModel):
             for index, value in sorted(calls.items())
             if value["name"]
         ]
-        return ChatResponse("".join(content), tool_calls, total_tokens)
+        return ChatResponse(
+            "".join(content), tool_calls, counts.get("total_tokens", -1),
+            input_tokens=counts.get("prompt_tokens", -1),
+            output_tokens=counts.get("completion_tokens", -1),
+        )
 
 
 def create_model(config: ModelConfig) -> ChatModel:

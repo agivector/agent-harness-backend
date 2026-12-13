@@ -2,7 +2,17 @@
 
 [简体中文](README.md)
 
-Agent Harness is a workbench for orchestrating and observing agents. This project provides the Python runtime. Its companion project, `agent-harness-frontend`, provides the Vue interface. The two projects deploy independently and communicate over HTTP and SSE.
+Agent Harness is a Python and FastAPI runtime for building and inspecting tool-using agents. Follow a message through the agent loop, inspect tool calls and approvals, and track model usage across a session.
+
+[Vue workbench](https://github.com/agivector/agent-harness-frontend) · [Quick start](#quick-start) · [Langfuse setup](#optional-langfuse-tracing)
+
+## A real task in Langfuse
+
+A user asked how far AgentScope 2.0 had progressed. The trace shows the model calling `web_fetch` twice, returning to the model, then checking the time with `get_time`. The full turn took **19.30 seconds** and used **about 61k tokens** across model calls.
+
+![Langfuse trace showing the agent loop, model usage, web requests and response](docs/images/langfuse-trace.png)
+
+The screenshot shows part of a debug trace. The answer is model output. To reproduce a smaller example, follow the [calculator walkthrough](docs/langfuse.md) and compare a successful calculation with division by zero. A tool can fail even when the chat returns a reply.
 
 Maintained by **AGI|林溪**, Senior AI Engineer.
 
@@ -49,6 +59,16 @@ To verify a provider connection, enter its URL, model name, and API key. A saved
 - Add the exact Streamable HTTP endpoint to `MCP_HTTP_URLS` before connecting to it. **管理插件** (Manage Plugins) accepts forms or JSON, including HTTP headers, and can test tool discovery.
 - If a selected plugin fails to connect, the workbench can remove that plugin and retry the original message.
 - Set `MCP_ADMIN_TOKEN` to enable plugin profile management beyond loopback. Managed plugin profiles and model profiles may contain credentials, so keep the data directory private.
+
+## Optional Langfuse tracing
+
+Install `python -m pip install -e '.[observability]'` in the backend environment. Set `LANGFUSE_ENABLED=true`, the project instance URL in `LANGFUSE_BASE_URL`, and the project keys in `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`. Restart the backend. The default Docker image omits this extra. Use `'.[observability]'` as the install target during the image build to include it.
+
+Each JSON or SSE turn has one trace grouped by session. Search for the ID logged by `langfuse_turn`. Inspect plugin connections, model calls, tool execution, approvals, subagents and session saves. Tracing is off by default. Missing configuration or failed exports do not stop chat. The default `LANGFUSE_CAPTURE_MODE=metadata` includes session and model IDs, timing, status and known provider usage. Mock estimates are excluded.
+
+Use `LANGFUSE_CAPTURE_MODE=debug` only in a trusted development environment. It also records filtered prompts, chat history, tool schemas, calls, results, approvals and error types. Each input and output is limited to 16,000 characters plus a truncation marker. Free text can still contain private data. Restart the backend after changing the mode. Previous traces are unaffected. See section 05 of [.env.example](.env.example).
+
+Try `8 * 9` and then `8 / 0` with the Mock model. The second turn completes with a failed calculator observation. See the [Chinese walkthrough](docs/langfuse.md) for commands and source links.
 
 ## Docker deployment
 

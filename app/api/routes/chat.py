@@ -19,6 +19,7 @@ from ...application.artifacts import html_artifacts
 from ...application.runtime import ApplicationRuntime
 from ...application.session_service import Session
 from ...infrastructure.mcp.stdio_client import PluginUnavailableError
+from ...infrastructure.observability import observe, trace_turn
 from ..dependencies import get_runtime
 from ..schemas import ApprovalRequest, ChatRequest, ToolPermissionRequest
 
@@ -61,7 +62,8 @@ async def _finish_turn(
         "artifacts": html_artifacts(state["trace"]),
         "state": state,
     }
-    await runtime.sessions.save()
+    with observe("session.save"):
+        await runtime.sessions.save()
     logger.info(
         "chat_finished session_id=%s answer_chars=%d duration_ms=%d",
         session.id, len(answer), result["durationMs"],
@@ -86,8 +88,11 @@ async def chat(
 
     logger.info("chat_started session_id=%s mode=json input_chars=%d", session.id, len(payload.message))
     try:
-        answer = await _run_chat(session, payload, decline_approval)
-        return await _finish_turn(runtime, session, payload.message, answer)
+        with trace_turn(runtime.langfuse, session.id, "json", runtime.settings.langfuse_capture_mode) as turn:
+            turn.capture(input=payload.message)
+            answer = await _run_chat(session, payload, decline_approval)
+            turn.capture(output=answer)
+            return await _finish_turn(runtime, session, payload.message, answer)
     except PluginUnavailableError as exc:
         raise HTTPException(status_code=502, detail=_plugin_error(exc)) from exc
     except (PermissionError, ValueError) as exc:
@@ -114,6 +119,8 @@ async def chat_stream(
         """把应用层事件放入当前请求专属队列。"""
         await queue.put((event, data))
 
+    disconnected = False
+
     async def worker() -> None:
         """后台执行 Agent，并把最终状态或异常转成 SSE 事件。"""
         nonlocal turn_completed
@@ -122,10 +129,18 @@ async def chat_stream(
                 await emit("error", {"message": "会话已删除，请刷新会话列表。"})
                 return
             logger.info("chat_started session_id=%s input_chars=%d", session.id, len(payload.message))
-            answer = await _run_chat(session, payload, emit)
-            turn_completed = True
-            result = await _finish_turn(runtime, session, payload.message, answer)
-            await emit("done", result)
+            with trace_turn(runtime.langfuse, session.id, "sse", runtime.settings.langfuse_capture_mode) as turn:
+                turn.capture(input=payload.message)
+                try:
+                    answer = await _run_chat(session, payload, emit)
+                except asyncio.CancelledError:
+                    if disconnected:
+                        turn.outcome = "disconnected"
+                    raise
+                turn.capture(output=answer)
+                turn_completed = True
+                result = await _finish_turn(runtime, session, payload.message, answer)
+                await emit("done", result)
         except asyncio.CancelledError:
             logger.info("chat_cancelled session_id=%s", session.id)
             raise
@@ -140,6 +155,7 @@ async def chat_stream(
 
     async def events() -> AsyncIterator[str]:
         """逐条读取队列并编码为浏览器可消费的 SSE 文本帧。"""
+        nonlocal disconnected
         task = asyncio.create_task(worker())
         try:
             while True:
@@ -150,6 +166,7 @@ async def chat_stream(
                 yield _sse(event, data)
         finally:
             if not turn_completed and not task.done():
+                disconnected = True
                 task.cancel()
 
     return StreamingResponse(

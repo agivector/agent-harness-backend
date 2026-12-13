@@ -24,6 +24,7 @@ from ..domain.ports import ChatModel
 from ..domain.skills import Skills
 from ..domain.todo import handle_todo
 from ..infrastructure.mcp.stdio_client import McpManager
+from ..infrastructure.observability import Observation, observe
 from ..infrastructure.tools.builtin import Tool, Toolbox, build_base_tools
 from ..shared.config import Settings
 from .model_lifecycle import ModelLifecycle
@@ -76,7 +77,7 @@ class ApprovalManager:
             return await asyncio.wait_for(future, timeout=timeout)
         except asyncio.TimeoutError:
             logger.warning("approval_timed_out request_id=%s tool=%s", request_id, tool)
-            return {"allow": False, "trust": False}
+            return {"allow": False, "trust": False, "timeout": True}
         finally:
             async with self._lock:
                 self.pending.pop(request_id, None)
@@ -204,7 +205,9 @@ class AgentHarness:
                 Message.user(task),
             ]
             for step in range(1, self.settings.max_subagent_steps + 1):
-                response = await model.chat(messages, child_tools.schemas())
+                with observe("model.subagent", "generation", model=model.name, step=step) as generation:
+                    response = await model.chat(messages, child_tools.schemas())
+                    generation.record_usage(response)
                 if not response.has_tool_calls:
                     return "【子代理结论】{}\n（{} 步收敛）".format(response.content, step)
                 messages.append(Message.assistant(response.content, response.tool_calls))
@@ -302,7 +305,10 @@ class AgentHarness:
             self.last_tokens = None
             self.last_model = model.name
             await self._trace(emit, "input", "接收消息", "处理新一轮输入")
-            denied = self.guardrails.check_input(user_input)
+            with observe("guard.input") as guard:
+                denied = self.guardrails.check_input(user_input)
+                if denied:
+                    guard.outcome = "blocked"
             if denied:
                 logger.warning("agent_input_rejected")
                 await self._trace(emit, "guard", "输入守卫", denied)
@@ -324,8 +330,12 @@ class AgentHarness:
             messages.append(Message.user(user_input))
             await self._trace(emit, "context", "组装上下文", "模型上下文保留 {} 条".format(len(self.context_history)))
 
-            model_answer = await self._run_loop(model, messages, emit)
-            answer = self.guardrails.check_output(model_answer)
+            with observe("agent.loop") as loop:
+                model_answer = await self._run_loop(model, messages, emit, loop)
+            with observe("guard.output") as guard:
+                answer = self.guardrails.check_output(model_answer)
+                if answer != model_answer:
+                    guard.outcome = "replaced"
             await self._trace(emit, "output", "输出守卫", "检查通过" if answer == model_answer else "已替换回答")
             user = Message.user(user_input)
             assistant = Message.assistant(answer, model=self.last_model)
@@ -358,7 +368,9 @@ class AgentHarness:
             )
             return answer
 
-    async def _run_loop(self, model: ChatModel, messages: List[Message], emit: Emit) -> str:
+    async def _run_loop(
+        self, model: ChatModel, messages: List[Message], emit: Emit, loop: Observation,
+    ) -> str:
         """执行模型和工具之间的反馈循环，直到模型给出最终文本或保险丝熔断。"""
         for step in range(1, self.settings.max_agent_steps + 1):
             await self._trace(emit, "model", "模型调用 {}".format(step), model.name)
@@ -368,7 +380,9 @@ class AgentHarness:
                 await emit("delta", {"text": text})
 
             logger.debug("agent_model_step step=%d model=%s messages=%d", step, model.name, len(messages))
-            response = await model.chat_stream(messages, self._toolbox().schemas(), on_delta)
+            with observe("model.chat", "generation", model=model.name, step=step) as generation:
+                response = await model.chat_stream(messages, self._toolbox().schemas(), on_delta)
+                generation.record_usage(response)
             await self._trace(
                 emit, "model_result", "模型返回",
                 "请求 {} 项工具".format(len(response.tool_calls)) if response.has_tool_calls else "返回最终文本",
@@ -382,6 +396,7 @@ class AgentHarness:
             for call in response.tool_calls:
                 observation = await self._execute_tool(call, self._toolbox(), emit)
                 messages.append(Message.tool(call.id, observation))
+        loop.outcome = "step_limit"
         fused = "已达最大步数 {}，循环保险丝熔断。".format(self.settings.max_agent_steps)
         logger.warning("agent_loop_fused max_steps=%d model=%s", self.settings.max_agent_steps, model.name)
         await emit("delta", {"text": fused})
@@ -392,26 +407,42 @@ class AgentHarness:
         args = self._parse_arguments(call.arguments)
         args.pop("__approved", None)
         await self._trace(emit, "tool_plan", "工具计划", call.name, toolId=call.id, tool=call.name, args=args)
-        observation = await self._invoke_tool(call, args, toolbox, emit)
+        # MCP 名称可能含用户指定的插件标识，未知工具名也可能来自模型自由文本。
+        name = call.name if call.name in toolbox.names() else "unknown"
+        if name.startswith("mcp__"):
+            name = "mcp"
+        with observe("tool." + name, "tool") as tool:
+            tool.capture(input=args)
+            observation = await self._invoke_tool(call, args, toolbox, emit, tool)
+            tool.capture(output={"result": observation})
         artifact_id = {"artifactId": uuid.uuid4().hex} if call.name == "fs_write" else {}
         await self._trace(
             emit, "tool_result", "工具返回", call.name,
-            toolId=call.id, tool=call.name, observation=observation[:2000], **artifact_id,
+            toolId=call.id, tool=call.name, observation=observation[:2000],
+            status={"success": 2, "blocked": 4, "denied": 4, "timeout": 4}.get(tool.outcome, 3), **artifact_id,
         )
         await emit("tool", {"name": call.name, "args": args, "observation": observation})
         return observation
 
-    async def _invoke_tool(self, call: ToolCall, args: Dict[str, Any], toolbox: Toolbox, emit: Emit) -> str:
+    async def _invoke_tool(
+        self, call: ToolCall, args: Dict[str, Any], toolbox: Toolbox, emit: Emit, tool: Observation,
+    ) -> str:
         """依次执行工具 Guardrail、人工审批和真实工具调用。"""
         verdict = self.guardrails.check_tool(call.name, args)
         if verdict:
+            tool.outcome = "blocked"
             logger.warning("tool_rejected tool=%r", call.name)
             await self._trace(emit, "guard", "工具守卫", verdict)
             return verdict
         reason = self._approval_reason(call.name, args)
         if reason and not self.trust_all_tools:
             await self._trace(emit, "approval_wait", "等待审批", call.name, toolId=call.id, tool=call.name)
-            decision = await self.approvals.request(call.name, args, reason, emit)
+            with observe("approval.wait") as approval:
+                approval.capture(input={"reason": reason})
+                decision = await self.approvals.request(call.name, args, reason, emit)
+                approval.capture(output=decision)
+                if not decision["allow"]:
+                    tool.outcome = approval.outcome = "timeout" if decision.get("timeout") else "denied"
             await self._trace(
                 emit, "approval_result", "人工审批",
                 "已允许" if decision["allow"] else "未允许",
@@ -427,7 +458,16 @@ class AgentHarness:
             tool_args["__approved"] = True
         await self._trace(emit, "tool_call", "工具执行", call.name, toolId=call.id, tool=call.name)
         logger.info("tool_started tool=%s approved=%s", call.name, bool(tool_args.get("__approved")))
-        result = await toolbox.invoke(call.name, tool_args)
+        child = call.name == "subagent"
+        with observe("subagent" if child else "tool.execute", "agent" if child else "span") as execution:
+            execution.capture(input=args)
+            result = await toolbox.invoke(call.name, tool_args)
+            execution.capture(output={"result": result})
+            # 工具会把异常转换为文本，沿用前端工具卡的失败约定。
+            if re.match(r"^(错误[:：]|工具执行失败[:：]|命令失败，退出码|\[MCP 错误\]|远程 MCP 工具调用失败。$)", result):
+                execution.outcome = tool.outcome = "failed"
+            elif child and result.startswith("【子代理结论】达到 "):
+                execution.outcome = tool.outcome = "step_limit"
         logger.info("tool_finished tool=%s result_chars=%d", call.name, len(result))
         return result
 
@@ -458,9 +498,11 @@ class AgentHarness:
         transcript = "\n".join("{}: {}".format(item.role, item.content) for item in older)
         before = len(context)
         try:
-            response = await model.chat(
-                [Message.system(COMPACT_PROMPT), Message.user(transcript)], []
-            )
+            with observe("model.compact", "generation", model=model.name) as generation:
+                response = await model.chat(
+                    [Message.system(COMPACT_PROMPT), Message.user(transcript)], []
+                )
+                generation.record_usage(response)
             if response.total_tokens >= 0:
                 self.last_tokens = (self.last_tokens or 0) + response.total_tokens
             context = [Message.user("[对话摘要]\n" + response.content)] + recent

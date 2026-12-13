@@ -6,7 +6,17 @@
 > 时间：2026-12-09  
 > 描述：可独立部署的 Python Agent Runtime 后端。
 
-Agent Harness 是一个可编排、可观测的智能体工作台。本项目提供 Python 运行时，配套的 `agent-harness-frontend` 提供 Vue 界面。两个项目分别部署，通过 HTTP 和 SSE 通信。
+Agent Harness 是用 Python 和 FastAPI 实现的智能体运行时。你可以从一条消息开始，跟着源码看模型如何选择工具、等待审批、处理工具结果，再生成回复。
+
+[Vue 工作台](https://github.com/agivector/agent-harness-frontend) · [本地启动](#本地启动) · [Langfuse 实战教程](docs/langfuse.md)
+
+## 一次真实对话的执行过程
+
+用户问「AgentScope 2.0 进展如何？」。展开 Langfuse 中的 `agent.loop`，可以看到第一次模型调用后，Agent 连续两次调用 `web_fetch` 抓取网页。模型再次处理结果后，Agent 又调用了 `get_time` 查询时间。**整轮耗时 19.30 秒，多次模型调用累计消耗约 6.1 万 Token。**
+
+![Langfuse 实测截图，展示模型调用、网页抓取、耗时、Token 用量和回复](docs/images/langfuse-trace.png)
+
+上图截取了调试模式下的部分链路，右侧是当次模型生成的回答。想亲手排查一次失败，可以跟着[计算器实战教程](docs/langfuse.md)跑两轮对话，观察为什么工具报错后，用户仍能收到完整回复。
 
 ## 产品能力
 
@@ -52,6 +62,17 @@ curl -sS http://127.0.0.1:8090/api/chat \
 要接入真实模型，在 `.env` 配置 `MODEL_BASE_URL`、`MODEL_ENDPOINT`、`MODEL_API_KEY` 和 `MODEL_NAME`，或者从工作台的「模型设置」配置。已有模型档案以数据目录中保存的当前配置为准。推理强度需要模型服务商支持。
 
 真实模型连通测试需要服务地址、模型名和 API Key。编辑已保存的档案时，可沿用同一接口的密钥。用 `mock` 为模型名称时，按钮只测试本地运行时。
+
+## Langfuse 观测（可选）
+
+在后端执行 `python -m pip install -e '.[observability]'`，设置 `LANGFUSE_ENABLED=true`、`LANGFUSE_BASE_URL`、`LANGFUSE_PUBLIC_KEY`、`LANGFUSE_SECRET_KEY` 后重启。默认镜像未安装此依赖，构建时可将安装目标改为 `'.[observability]'`。
+
+每轮一条 Trace，按会话关联。默认关闭，配置缺失或上报失败时聊天可继续。启用后的采集范围由 [.env.example](.env.example) 第 05 组控制。
+
+- `LANGFUSE_CAPTURE_MODE=metadata` 为默认值，只上报模型标识、会话编号、耗时、状态和已知用量等元数据。
+- `LANGFUSE_CAPTURE_MODE=debug` 还会保存脱敏后的提示词、会话上下文、工具参数和返回结果。自由文本可能包含隐私，限可信开发环境使用。修改后重启后端，历史记录不变。
+
+详见[两轮计算实战与排错](docs/langfuse.md)。
 
 ## 独立部署
 

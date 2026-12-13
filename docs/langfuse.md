@@ -1,0 +1,105 @@
+# 用两轮计算读懂 Agent 的执行链路
+
+第一轮让 Agent 算出 8 × 9。第二轮把算式换成 8 ÷ 0，观察为什么客户端收到了完整回复，工具却执行失败。使用内置 Mock 模型，两个任务都不需要模型密钥。
+
+## 1. 先在本机复现
+
+在后端根目录激活 Python 3.11+ 虚拟环境，安装可选依赖。
+
+```bash
+python -m pip install -e '.[dev,observability]'
+python -m pytest -q tests/test_observability.py
+```
+
+测试使用临时数据目录。安装 SDK 后，`test_json_sse_and_tool_failure` 通过真实 SDK 将两轮数据导出到内存，在本地检查父子关系、会话、耗时、错误和隐私。未安装 SDK 时相关用例会跳过。要直接看到节点，在这个用例的 `spans = finished(runtime, exporter)` 后打断点，查看每个节点的 `name`、`parent` 和 `attributes`。
+
+## 2. 接到自己的 Langfuse 项目
+
+在项目设置里创建项目密钥。将下列变量填入后端本地 `.env` 对应项，保留其他配置。地址用项目所在实例的根地址，远程实例使用 HTTPS。不要把密钥写进前端、提交到仓库或粘贴到聊天中。
+
+```dotenv
+# 开启服务端观测
+LANGFUSE_ENABLED=true
+# 仅对本次隔离练习开启正文采集，用完切回 metadata 并重启
+LANGFUSE_CAPTURE_MODE=debug
+LANGFUSE_BASE_URL=
+LANGFUSE_PUBLIC_KEY=
+LANGFUSE_SECRET_KEY=
+```
+
+用临时目录启动，防止已有模型档案覆盖 Mock 设置。系统环境变量优先于 `.env`。
+
+```bash
+demo_dir=$(mktemp -d)
+DATA_DIR="$demo_dir" WORKSPACE_ROOT="$demo_dir" MODEL_NAME=mock MODEL_API_KEY='' MODEL_BASE_URL='' \
+  python -m uvicorn app.main:app --host 127.0.0.1 --port 18090
+```
+
+另开终端，依次执行以下命令。第一条请求使用 JSON，第二条使用 SSE，并复用第一轮的会话编号。
+
+```bash
+api=http://127.0.0.1:18090/api
+first=$(curl -fsS "$api/chat" -H 'Content-Type: application/json' -d '{"message":"请计算 8 * 9"}')
+printf '%s\n' "$first" | python -c 'import json,sys; print(json.load(sys.stdin)["answer"])'
+sid=$(printf '%s\n' "$first" | python -c 'import json,sys; print(json.load(sys.stdin)["sessionId"])')
+curl -fsSN "$api/chat/stream" -H 'Content-Type: application/json' \
+  -d "{\"sessionId\":\"$sid\",\"message\":\"请计算 8 / 0\"}"
+```
+
+第一轮返回 72。第二轮的本地工具事件里能看到除零错误，最后仍会收到 `done`。在后端日志找到两行 `langfuse_turn`，应有相同的 `session_id` 和不同的 `trace_id`。在 Langfuse 中按会话筛选或按 Trace ID 查找，确认两条链路均已入库。SDK 在后台批量发送，日志出现 ID 只说明已创建观测。用 Ctrl+C 正常停止服务可触发关闭和刷新。
+
+## 3. 从 Trace 回到代码
+
+打开 **Tracing**，从 Input 列找到“请计算 8 / 0”。点击这一行，在详情中依次展开以下节点。
+
+| 节点 | 查看内容 | 能回答的问题 |
+| --- | --- | --- |
+| `agent.chat` | Input 和 Output | 用户问了什么，最终收到了什么 |
+| 第一个 `model.chat` | Input 的 messages 和 tools，Output 的 tool_calls | 系统提示词和工具定义是什么，模型请求调用哪个工具 |
+| `tool.calculator` | Input 的 expression 和 Output 的 result | 算式是否正确，工具为何报错 |
+| 第二个 `model.chat` | messages 最后一条 role 为 tool 的消息 | 工具结果如何影响下一次模型调用 |
+
+第一轮工具输入应为 `{"expression":"8 * 9"}`，输出为 `{"result":"72"}`。第二轮工具节点显示 Error，展开 Output 能看到 `float division by zero`。点击 Timeline 可定位耗时。授权场景中，展开 `approval.wait` 查看等待原因和决策。子代理的任务和结论保存在 `subagent` 节点。
+
+第二轮预期结构如下。父节点耗时包含子节点，不要把所有行的耗时相加。
+
+```text
+agent.chat                    success
+├── guard.input
+├── agent.loop
+│   ├── model.chat           step 1
+│   ├── tool.calculator      failed
+│   │   └── tool.execute     failed
+│   └── model.chat           step 2
+├── guard.output
+└── session.save
+```
+
+1. 从 [chat.py](../app/api/routes/chat.py) 的 `chat` 和 `chat_stream.worker` 看起。根节点包住 `_run_chat` 和 `_finish_turn`，写盘失败会让整轮失败。
+2. 在 [agent_service.py](../app/application/agent_service.py) 的 `_run_loop` 中，第一次模型调用请求计算器。沿 `_execute_tool` → `_invoke_tool` 进入 [builtin.py](../app/infrastructure/tools/builtin.py) 的 `calculate` 和 `_safe_calculate`。
+3. 除零抛出异常，`Toolbox.invoke` 将异常转换成工具结果。工具卡和观测按现有错误前缀识别失败。第二次模型调用根据结果生成回复，所以回合成功交付。使用 metadata 时远端只看到失败位置。自由文本恰好以错误前缀开头时可能误判。
+4. 在 [observability.py](../app/infrastructure/observability.py) 查看上下文如何绑定到本轮任务。业务异常继续向上抛出，SDK 上下文单独关闭，避免自动记录堆栈。
+
+其他场景可按下表排查。
+
+| 现象 | 先看哪里 |
+| --- | --- |
+| 还没有模型调用就失败 | 选中插件的连接按顺序记录为 `plugin.connect`，用 index 对照本地选择顺序 |
+| 工具耗时很长 | 对比 `approval.wait` 与 `tool.execute`，拒绝或超时不执行工具。JSON 请求自动拒绝新审批 |
+| 模型调用次数多 | 展开 `subagent` 下的 `model.subagent`，再查摘要 `model.compact` 和循环上限 `step_limit` |
+| 流式输出中止 | 消费端提前关闭并触发取消记为 `disconnected`，独立任务取消为 `cancelled`。生成已结束时继续保存，无法仅凭断流判断用户意图 |
+| 页面没有 Trace | 检查可选依赖、开关、地址、项目密钥和后端导出日志。缺少配置或服务故障时聊天可继续，观测可能丢失 |
+
+## 4. 验证真实模型
+
+保持独立数据目录，改用专门的测试模型配置，去掉启动命令中的三个 Mock 覆盖项，重启并发送无敏感内容的任务。检查 [client.py](../app/infrastructure/llm/client.py) 接收到的 usage 和对应 generation。每次逻辑模型调用记录一个节点，包含内部网络重试。仅上传已知的 input、output、total，缺失值留空，Mock 估算不上传。真实模型可能直接心算，工具调用以实际返回为准。
+
+## 5. 切换采集范围
+
+在后端 [.env.example](../.env.example) 第 05 组查看变量说明。只改本机 `.env` 对应项，重启后端后发送新消息验证。系统环境变量优先。调试不会补录以前的 Trace，切回默认模式也不会删除已采集的数据。
+
+- `LANGFUSE_ENABLED=false` 关闭观测。启用后，缺省和未知采集模式都按 `metadata` 处理，只记录元数据。
+- `LANGFUSE_CAPTURE_MODE=debug` 允许项目成员查看脱敏后的对话及历史、系统提示词、工具定义、工具输入输出和审批决策。模型输入取自请求体，输出为流式分片合并后的文本和工具调用。Mock 使用模拟上下文。HTTP 认证头、原始错误响应和异常堆栈不采集，抛出的异常仅记录类型。工具以文本返回的错误按普通结果过滤。
+- [内容过滤代码](../app/infrastructure/trace_content.py) 先隐藏常见凭据字段及疑似凭据文本，再将每个输入或输出限制为 16,000 个字符，超长追加截断标记。自由文本、文件内容及个人信息仍可能被记录。仅在可信实例使用无敏感数据的测试会话，不要在真实业务历史上开启调试。
+
+参考 [Langfuse Python SDK 埋点文档](https://langfuse.com/docs/observability/sdk/instrumentation)。
