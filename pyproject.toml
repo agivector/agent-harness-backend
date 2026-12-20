@@ -17,6 +17,7 @@ dependencies = [
 [project.optional-dependencies]
 observability = ["langfuse>=5.3,<6"]
 dev = [
+  "httpx2>=2.0.0,<3",
   "pytest>=8,<9",
   "pytest-asyncio>=0.23,<1",
 ]
@@ -28,6 +29,9 @@ include = ["app*"]
 asyncio_mode = "auto"
 testpaths = ["tests"]
 
+
+[tool.setuptools.package-data]
+"app.infrastructure.persistence" = ["schema.sql", "migrations/*.sql"]
 
 [tool.ruff]
 target-version = "py311"

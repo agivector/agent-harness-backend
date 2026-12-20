@@ -33,6 +33,18 @@ class SessionRequest(BaseModel):
     session_id: str = Field(alias="sessionId")
 
 
+class SessionPinRequest(SessionRequest):
+    """幂等设置会话置顶状态。"""
+
+    pinned: bool
+
+
+class SessionPluginsRequest(SessionRequest):
+    """保存会话选择的插件。"""
+
+    plugin_ids: list[str] = Field(alias="pluginIds", max_length=6)
+
+
 class SessionRenameRequest(SessionRequest):
     """提交人工设置的会话名称。"""
 

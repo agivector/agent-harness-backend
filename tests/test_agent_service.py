@@ -32,6 +32,7 @@ def make_settings(tmp_path: Path) -> Settings:
         data_dir=tmp_path / "data",
         skills_dir=tmp_path / "skills",
         workspace_root=tmp_path,
+        temp_dir=tmp_path / "temp",
     )
 
 

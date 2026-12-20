@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .api.routes import chat, mcp, models, sessions, system
+from .api.routes import chat, evaluations, lab, mcp, models, runs, sessions, system
 from .application.runtime import ApplicationRuntime
 from .shared.config import load_settings
 from .shared.logging import configure_logging
@@ -59,3 +59,6 @@ app.include_router(chat.router)
 app.include_router(sessions.router)
 app.include_router(models.router)
 app.include_router(mcp.router)
+app.include_router(runs.router)
+app.include_router(evaluations.router)
+app.include_router(lab.router)

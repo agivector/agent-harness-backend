@@ -23,8 +23,9 @@ htmlcov/
 *.key
 *.p12
 *.pfx
-*.db
-*.db-*
+*.[dD][bB]
+*.[dD][bB]-*
+*.[dD][bB].*
 *.sqlite*
 .agent-harness/
 .ruff_cache/

@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 
 @dataclass
@@ -17,6 +17,23 @@ class ToolCall:
     id: str
     name: str
     arguments: str = "{}"
+
+
+@dataclass(frozen=True)
+class ToolResult:
+    """模型读取观察文本，执行轨迹与观测系统共享独立的结果语义。"""
+
+    text: str
+    outcome: Literal["success", "failed", "step_limit", "blocked", "denied", "timeout"] = "success"
+
+    @property
+    def status(self) -> int:
+        """沿用工具轨迹和 SQLite 的终态编号，审批未通过与执行失败分开。"""
+        if self.outcome == "success":
+            return 2
+        if self.outcome in {"blocked", "denied", "timeout"}:
+            return 4
+        return 3
 
 
 @dataclass

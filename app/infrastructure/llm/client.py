@@ -13,7 +13,7 @@ import os
 import re
 import uuid
 from dataclasses import asdict, dataclass
-from pathlib import Path
+from ..persistence.database import Database
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -60,17 +60,27 @@ class ModelConfig:
             "model": self.model,
             "reasoningEffort": self.reasoning_effort,
             "mock": self.mock,
-            "mode": "Mock 教学模式" if self.mock else "{} @ {}".format(self.model, self.url),
+            "mode": "本地 Mock 模式" if self.mock else "{} @ {}".format(self.model, self.url),
         }
 
 
 class MockChatModel(ChatModel):
-    """不访问外网的教学模型，便于本地开发和自动化测试。"""
+    """使用本地确定性规则模拟模型响应与工具调用，供离线联调和回归测试使用。"""
 
     @property
     def name(self) -> str:
         """返回固定的 Mock 模型名称。"""
         return "mock"
+
+    async def summarize(self, prompt: str, history: List[Message]) -> ChatResponse:
+        """只摘录近期用户请求，跳过上次摘要和模拟回复，避免循环回显。"""
+        capture_model_request({"tools": []}, [Message.system(prompt), *history])
+        requests = [
+            m.content for m in history if m.role == "user" and not m.content.startswith("[对话摘要]\n")
+        ]
+        excerpts = [" ".join(text.split())[:72] for text in requests[-3:]]
+        summary = "近期请求摘录：" + "、".join(excerpts)
+        return ChatResponse(summary, total_tokens=max(1, len(summary) // 2))
 
     async def chat_stream(
         self,
@@ -280,12 +290,12 @@ def create_model(config: ModelConfig) -> ChatModel:
 class ModelRegistry:
     """管理当前模型配置和多个模型档案。
 
-    对外只返回脱敏状态，API Key 仅保存在后端数据文件中。
+    对外只返回脱敏状态，API Key 仅保存在后端数据库中。
     """
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, database: Database) -> None:
         """从环境变量建立默认配置，并尝试加载持久化档案。"""
-        self.path = path
+        self.database = database
         self._lock = asyncio.Lock()
         self.config = ModelConfig(
             base_url=os.getenv("MODEL_BASE_URL", ""),
@@ -299,30 +309,19 @@ class ModelRegistry:
         self._load()
 
     def _load(self) -> None:
-        """从 JSON 文件恢复当前配置和档案，损坏时保留环境默认值。"""
-        if not self.path.is_file():
-            return
-        try:
-            root = json.loads(self.path.read_text(encoding="utf-8"))
-            current = root.get("current") or {}
-            self.config = ModelConfig(
-                **{key: current.get(key, getattr(self.config, key)) for key in asdict(self.config)}
-            )
-            self.active_id = str(root.get("active_id", ""))
-            self.profiles = list(root.get("profiles") or [])
-        except (OSError, ValueError, TypeError):
-            return
+        """从数据库恢复配置。"""
+        current, self.active_id, self.profiles = self.database.read_models()
+        if current:
+            self.config = ModelConfig(**current)
 
     def _save(self) -> None:
-        """使用临时文件和原子替换保存模型配置。"""
-        payload = {
-            "current": asdict(self.config),
-            "active_id": self.active_id,
-            "profiles": self.profiles,
-        }
-        temp = self.path.with_suffix(".tmp")
-        temp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        temp.replace(self.path)
+        """同一事务更新当前模型和档案，失败后恢复数据库中的状态。"""
+        try:
+            with self.database.connect() as db:
+                self.database.write_models(db, asdict(self.config), self.active_id, self.profiles)
+        except Exception:
+            self._load()
+            raise
 
     def client(self) -> ChatModel:
         """Factory：根据当前配置创建 Mock 或 OpenAI Adapter。"""
@@ -370,7 +369,13 @@ class ModelRegistry:
     async def save_profile(self, values: Dict[str, Any]) -> Dict[str, Any]:
         """新增或覆盖一个模型档案，并可选择立即启用。"""
         async with self._lock:
-            profile_id = str(values.get("id") or "profile_" + uuid.uuid4().hex[:8])
+            profile_id = values.get("id")
+            if not profile_id:
+                with self.database.connect() as db:
+                    row = db.execute("SELECT seq FROM sqlite_sequence WHERE name='model_profile'").fetchone()
+                    profile_id = str((row[0] if row else 0) + 1)
+            elif not any(p["id"] == profile_id for p in self.profiles):
+                raise ValueError("模型档案不存在")
             previous = next((item for item in self.profiles if item.get("id") == profile_id), {})
             profile = {
                 "id": profile_id,

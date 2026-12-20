@@ -34,6 +34,9 @@ class Settings:
     data_dir: Path
     skills_dir: Path
     workspace_root: Path
+    temp_dir: Path
+    command_executor: str = "local"
+    sandbox_image: str = "alpine:3.21"
     log_level: str = "INFO"
     max_input_length: int = 4000
     max_agent_steps: int = 50
@@ -46,24 +49,16 @@ class Settings:
     langfuse_enabled: bool = False
     langfuse_capture_mode: str = "metadata"
 
-    @property
-    def sessions_file(self) -> Path:
-        """返回会话持久化文件路径。"""
-        return self.data_dir / "sessions.json"
-
-    @property
-    def model_profiles_file(self) -> Path:
-        """返回模型配置档案文件路径。"""
-        return self.data_dir / "model-profiles.json"
-
 
 def load_settings() -> Settings:
     """创建应用配置，并确保数据目录和技能目录已经存在。"""
     _load_env_file(Path(".env"))
-    data_dir = Path(os.getenv("DATA_DIR", "./data")).expanduser().resolve()
+    data_dir = Path(os.getenv("DATA_DIR", "~/.agent-harness/data")).expanduser().resolve()
     skills_dir = Path(os.getenv("SKILLS_DIR", "./skills")).expanduser().resolve()
-    workspace_root = Path(os.getenv("WORKSPACE_ROOT", ".")).expanduser().resolve()
-    data_dir.mkdir(parents=True, exist_ok=True)
+    workspace_root = Path(os.getenv("WORKSPACE_ROOT", "~/.agent-harness/workspace")).expanduser().resolve()
+    temp_dir = Path(os.getenv("TEMP_DIR", "~/.agent-harness/temp")).expanduser().resolve()
+    for directory in (data_dir, workspace_root, temp_dir):
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     skills_dir.mkdir(parents=True, exist_ok=True)
     origins = [
         item.strip()
@@ -79,6 +74,9 @@ def load_settings() -> Settings:
         data_dir=data_dir,
         skills_dir=skills_dir,
         workspace_root=workspace_root,
+        temp_dir=temp_dir,
+        command_executor=os.getenv("COMMAND_EXECUTOR", "local").strip().lower(),
+        sandbox_image=os.getenv("SANDBOX_IMAGE", "alpine:3.21").strip(),
         log_level=os.getenv("LOG_LEVEL", "INFO"),
         mcp_stdio_command=os.getenv("MCP_STDIO_COMMAND", ""),
         mcp_http_urls=tuple(url.strip() for url in os.getenv("MCP_HTTP_URLS", "").split(",") if url.strip()),

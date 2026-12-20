@@ -16,10 +16,12 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional
 from urllib.parse import urlsplit
 
+from ...domain.models import ToolResult
 from ...shared.config import tool_environment
 from ..observability import observe
 from .http_client import HttpMcpClient
-from .profiles import McpProfile, load_profiles, parse_profile, save_profiles
+from .profiles import McpProfile, load_profiles, parse_profile
+from ..persistence.database import Database
 
 logger = logging.getLogger(__name__)
 PROTOCOL_VERSION = "2024-11-05"
@@ -106,12 +108,12 @@ class McpClient:
             )
         return result
 
-    async def call_tool(self, name: str, arguments: Dict[str, Any]) -> str:
+    async def call_tool(self, name: str, arguments: Dict[str, Any]) -> ToolResult:
         """调用远端 MCP 工具，并合并文本类型结果。"""
         logger.info("mcp_tool_started tool=%s", name)
         result = await self.request("tools/call", {"name": name, "arguments": arguments})
         if result is None:
-            return "错误: MCP 服务器无响应"
+            return ToolResult("错误: MCP 服务器无响应", "failed")
         parts = []
         for item in result.get("content", []):
             if isinstance(item, dict) and item.get("type") == "text":
@@ -120,7 +122,7 @@ class McpClient:
         logger.info(
             "mcp_tool_finished tool=%s result_chars=%d error=%s", name, len(text), bool(result.get("isError"))
         )
-        return "[MCP 错误] " + text if result.get("isError") else text
+        return ToolResult("[MCP 错误] " + text, "failed") if result.get("isError") else ToolResult(text)
 
     async def request(
         self, method: str, params: Dict[str, Any], timeout: float = 30.0
@@ -193,6 +195,7 @@ class McpManager:
         configured_command: str = "",
         profile_path: Optional[Path] = None,
         allowed_http_urls: tuple[str, ...] = (),
+        database: Database | None = None,
     ) -> None:
         """注册演示服务，外部服务由部署者配置文件提供。"""
         self.client: McpClient | HttpMcpClient | None = None
@@ -200,7 +203,7 @@ class McpManager:
         self._active_profile: Optional[McpProfile] = None
         self._lock = asyncio.Lock()
         self._profile_path = profile_path
-        self._managed_path = profile_path.with_name("mcp-managed.json") if profile_path else None
+        self._database = database
         self._allowed_http_urls = frozenset(allowed_http_urls)
         self._defaults = {
             "demo": McpProfile("回显示例", [sys.executable, "-m", "app.infrastructure.mcp.demo_server"]),
@@ -221,7 +224,7 @@ class McpManager:
             return
         async with self._lock:
             profiles = await asyncio.to_thread(load_profiles, self._profile_path)
-            managed = await asyncio.to_thread(load_profiles, self._managed_path)
+            managed = await asyncio.to_thread(self._database.servers, profiles, self._defaults)
             self._operator = {**self._defaults, **profiles}
             self._managed = managed
         logger.info("mcp_profiles_loaded count=%d", len(profiles))
@@ -295,7 +298,7 @@ class McpManager:
                 raise ValueError("此插件由后端配置管理。")
             profile = parse_profile(name, entry, self._managed.get(name))
             updated = {**self._managed, name: profile}
-            await asyncio.to_thread(save_profiles, self._managed_path, updated)
+            await asyncio.to_thread(self._database.save_servers, updated)
             self._managed = updated
         logger.info("mcp_profile_saved id=%s", name)
 
@@ -306,7 +309,7 @@ class McpManager:
                 raise ValueError("此插件无法从网页删除。")
             updated = self._managed.copy()
             del updated[name]
-            await asyncio.to_thread(save_profiles, self._managed_path, updated)
+            await asyncio.to_thread(self._database.save_servers, updated)
             self._managed = updated
             self._connection_status.pop(name, None)
 

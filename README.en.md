@@ -1,12 +1,16 @@
 [简体中文](README.md)　·　[Quick start](#quick-start)　·　[Vue workbench](https://github.com/agivector/agent-harness-frontend/blob/main/README.en.md)　·　[Agent traces](docs/langfuse.md)　·　[MIT](LICENSE)
 
+# Agent Harness · Python runtime
+
+Agent Harness provides streaming chat, tool execution, approvals, background tasks, checkpoint recovery and model evaluation through FastAPI. The Vue workbench connects over HTTP and SSE. Deploy one backend process per data directory in a trusted, single-user environment. Model settings and tool policies are shared across sessions.
+
+[Architecture](docs/architecture.md) · [SQLite schema](app/infrastructure/persistence/schema.sql) · [Integration checks](docs/workshop.md)
+
 ![Agent Harness Python runtime · Tool calls and execution details for an AgentScope research task](docs/images/workbench.png)
 
-**Agent Harness** is a Python and FastAPI runtime for agents that use tools. Follow a request from the first model call through approvals, tool results and the final streamed answer.
+## Execution trace
 
-## From the workbench to a trace
-
-**“How far has AgentScope 2.0 progressed?”** The [Vue workbench](https://github.com/agivector/agent-harness-frontend/blob/main/README.en.md) above shows the answer and web requests. The Langfuse trace below shows when the model called `web_fetch`, returned to the loop and requested `get_time`.
+In this AgentScope research request, the [Vue workbench](https://github.com/agivector/agent-harness-frontend/blob/main/README.en.md) displays the answer alongside two `web_fetch` calls and a subsequent `get_time` request. The figures below describe one recorded turn.
 
 | Total time | Token usage | First model call | Second model call |
 | --- | --- | --- | --- |
@@ -21,7 +25,7 @@ These totals cover the full turn. The image shows part of the trace, and the ans
 
 </details>
 
-Follow [the chat route](app/api/routes/chat.py) → [the agent loop](app/application/agent_service.py) → [the model adapter](app/infrastructure/llm/client.py) → [the tracing code](app/infrastructure/observability.py). For an offline example, [compare two calculator calls](docs/langfuse.md) and see why a tool can fail even when the chat returns a reply.
+The [chat route](app/api/routes/chat.py) controls the request lifecycle. The [agent loop](app/application/agent_service.py) invokes the [model adapter](app/infrastructure/llm/client.py) and tools. The [tracing integration](app/infrastructure/observability.py) records their outcomes separately.
 
 ## Features
 
@@ -29,6 +33,22 @@ Follow [the chat route](app/api/routes/chat.py) → [the agent loop](app/applica
 - OpenAI-compatible models, an offline Mock mode, connection checks and model profiles. Model changes take effect on the next turn.
 - Multi-step tool execution, skills, subagent delegation, human approvals and execution traces.
 - Per-session MCP plugin selection and in-chat previews for HTML that the agent writes to the workspace. Each write keeps its preview version, including writes to the same filename.
+
+## Session architecture
+
+The Vue workbench reads titles and message pages independently of the model context. The backend retains a recent message window and protects queued or running turns from eviction. SQLite keeps the full transcript. See the [architecture](docs/architecture.md) for execution boundaries.
+
+[![Agent Harness runtime architecture](docs/images/architecture.png)](docs/images/architecture.svg)
+
+Open 工作台 from the chat header. Background tasks support read-only replay, approvals, cancellation, stepping and recovery from the latest safe checkpoint. Browse the active session’s files, evaluate up to four model configurations on the same cases, or run offline Mock experiments. Reports persist independently of chat sessions.
+
+Upgrade both applications together. Back up the data directory before the first start. SQLite versions 1 through 3 migrate to v4 automatically. Session lists now default to 30 items with title search (`q`), `offset` and `hasMore`. History defaults to 40 messages. Pass `nextBefore` as `before` until it is null. Use `POST /api/sessions/pin` with `{"sessionId":"42","pinned":true}` to pin a session.
+
+## Database schema
+
+[The complete DDL](app/infrastructure/persistence/schema.sql) initializes an empty SQLite v4 database with 13 application tables. Existing installations use the [ordered migrations](app/infrastructure/persistence/database.py) at startup. Stop the service and back up the data directory before upgrading.
+
+After registering a migration, run `python -m app.infrastructure.persistence.generate_schema` from the backend root. Run the same command with `--check` for read-only validation. The [schema tests](tests/test_schema.py) compare the standalone database with one initialized through application migrations.
 
 ## Quick start
 
@@ -38,12 +58,13 @@ Run the following commands from the backend directory with Python 3.11 installed
 python3.11 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e '.[dev]'
-cp .env.example .env
-mkdir -p workspace
-WORKSPACE_ROOT=./workspace python -m uvicorn app.main:app --host 127.0.0.1 --port 8090
+test -f .env || cp .env.example .env
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8090
 ```
 
-On Windows PowerShell, use `py -3.11 -m venv .venv` and `.\.venv\Scripts\Activate.ps1`. Set the workspace with `$env:WORKSPACE_ROOT = './workspace'` before starting Uvicorn.
+On Windows PowerShell, use `py -3.11 -m venv .venv` and `.\.venv\Scripts\Activate.ps1`.
+
+By default, SQLite data lives in `~/.agent-harness/data`, session files in `~/.agent-harness/workspace/<session-id>`, and temporary command files in `~/.agent-harness/temp`. Override these with `DATA_DIR`, `WORKSPACE_ROOT`, and `TEMP_DIR`. Changing paths leaves existing files in place. Local commands retain host permissions. On a host with Docker and a trusted local image, set `COMMAND_EXECUTOR=docker` and `SANDBOX_IMAGE=alpine:3.21` to isolate run_command. This setting does not cover MCP or other tools.
 
 The example configuration starts in Mock mode with a fresh data directory. Send `请计算 17 * 23` in the workbench or call the chat endpoint. The calculator should return `391`.
 
@@ -75,7 +96,7 @@ Each JSON or SSE turn has one trace grouped by session. Search for the ID logged
 
 Use `LANGFUSE_CAPTURE_MODE=debug` only in a trusted development environment. It also records filtered prompts, chat history, tool schemas, calls, results, approvals and error types. Each input and output is limited to 16,000 characters plus a truncation marker. Free text can still contain private data. Restart the backend after changing the mode. Previous traces are unaffected. See section 05 of [.env.example](.env.example).
 
-Try `8 * 9` and then `8 / 0` with the Mock model. The second turn completes with a failed calculator observation. See the [Chinese walkthrough](docs/langfuse.md) for commands and source links.
+The [trace diagnostics](docs/langfuse.md) cover a successful calculator call and a division-by-zero error. Both requests complete, with distinct tool outcomes.
 
 ## Docker deployment
 
@@ -95,7 +116,7 @@ Set `CORS_ORIGINS` to the frontend's full browser origin. If you change the cont
 
 ## Development
 
-Run `python -m pytest -q` for backend tests. See the Chinese reference docs for [architecture](docs/architecture.md), [product changelog](docs/changelog.md), [migration coverage](docs/migration-status.md) and the [hands-on workshop](docs/workshop.md). The [Chinese README](README.md#旧数据导入) also describes the offline legacy-data import.
+Run `python -m pytest -q` for backend tests. See the Chinese reference docs for [architecture](docs/architecture.md), [product changelog](docs/changelog.md), [migration coverage](docs/migration-status.md) and [integration acceptance criteria](docs/workshop.md). The legacy converter writes JSON files. The current runtime reads SQLite and does not automatically import those files.
 
 ## License
 

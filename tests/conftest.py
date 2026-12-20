@@ -10,7 +10,11 @@ from tempfile import TemporaryDirectory
 
 _data = TemporaryDirectory(prefix="agent-harness-tests-")
 os.environ.update(
-    DATA_DIR=_data.name,
+    DATA_DIR=_data.name + "/data",
+    WORKSPACE_ROOT=_data.name + "/workspace",
+    TEMP_DIR=_data.name + "/temp",
+    COMMAND_EXECUTOR="local",
+    SANDBOX_IMAGE="alpine:3.21",
     MODEL_NAME="mock",
     MODEL_BASE_URL="",
     MODEL_API_KEY="",

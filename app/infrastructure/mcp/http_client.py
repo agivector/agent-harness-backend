@@ -10,6 +10,7 @@ import logging
 
 import httpx
 
+from ...domain.models import ToolResult
 from .profiles import McpProfile
 
 
@@ -122,13 +123,13 @@ class HttpMcpClient:
             if isinstance(item, dict) and isinstance(item.get("name"), str)
         ]
 
-    async def call_tool(self, name: str, arguments: dict) -> str:
+    async def call_tool(self, name: str, arguments: dict) -> ToolResult:
         """调用指定工具，将文本和结构化结果转换成观察信息。"""
         try:
             result = await self._post("tools/call", {"name": name, "arguments": arguments})
         except (ValueError, httpx.HTTPError, TimeoutError) as exc:
             logger.warning("mcp_http_tool_failed tool=%r error=%s", name, type(exc).__name__)
-            return "远程 MCP 工具调用失败。"
+            return ToolResult("远程 MCP 工具调用失败。", "failed")
         text = "\n".join(
             str(item.get("text", ""))
             for item in result.get("content", [])
@@ -136,7 +137,8 @@ class HttpMcpClient:
         )
         if not text and result.get("structuredContent") is not None:
             text = json.dumps(result["structuredContent"], ensure_ascii=False)
-        return ("[MCP 错误] " if result.get("isError") else "") + (text[:8000] or "(空结果)")
+        text = text[:8000] or "(空结果)"
+        return ToolResult("[MCP 错误] " + text, "failed") if result.get("isError") else ToolResult(text)
 
     async def close(self) -> None:
         """关闭 HTTP 客户端并尽力结束服务端会话。"""

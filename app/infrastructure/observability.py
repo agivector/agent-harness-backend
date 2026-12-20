@@ -161,7 +161,7 @@ def observe(
         if span is not None:
             level = {"success": "DEFAULT", "failed": "ERROR"}.get(state.outcome, "WARNING")
             with suppress(Exception):
-                # 教学模型的数字仅供本地 UI 演示，避免计入实际消耗。
+                # Mock 用量为估算值，不计入服务商实际消耗。
                 usage = {"usage_details": state.usage} if state.usage and model != "mock" else {}
                 span.update(
                     level=level,

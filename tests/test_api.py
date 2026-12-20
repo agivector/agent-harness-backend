@@ -121,7 +121,7 @@ def test_html_artifact_is_available_in_stream_and_restored_history(tmp_path, mon
         assert history[0]["content"] == "生成报告"
         assert history[1]["artifacts"] == done["artifacts"]
         assert client.get(url).text == "<h1>生成报告</h1>"
-        (tmp_path / "产物" / "报告.html").unlink()
+        (tmp_path / session.id / "产物" / "报告.html").unlink()
         assert client.get(url).text == "<h1>生成报告</h1>"
         assert client.get(second_url).text == "<h1>生成新版报告</h1>"
 
@@ -376,6 +376,7 @@ def test_remote_mcp_uses_saved_header_only_for_selected_plugin(tmp_path, monkeyp
                 "jsonrpc": "2.0",
                 "id": body["id"],
                 "result": {
+                    "isError": text == "上游未完成",
                     "content": [{"type": "text", "text": text}],
                 },
             }
@@ -401,7 +402,8 @@ def test_remote_mcp_uses_saved_header_only_for_selected_plugin(tmp_path, monkeyp
         saved = client.post("/api/mcp/profiles", json=data, headers=admin)
         assert saved.status_code == 200
         assert "Bearer fixture" not in saved.text
-        assert (tmp_path / "mcp-managed.json").stat().st_mode & 0o777 == 0o600
+        assert not (tmp_path / "mcp-managed.json").exists()
+        assert (tmp_path / "agent-harness.db").stat().st_mode & 0o777 == 0o600
         assert client.post("/api/mcp/profiles/test", json={"id": "remote"}, headers=admin).json() == {
             "tools": ["echo"]
         }
@@ -411,6 +413,10 @@ def test_remote_mcp_uses_saved_header_only_for_selected_plugin(tmp_path, monkeyp
         selected = client.post("/api/chat", json={"pluginIds": ["remote"], "message": "MCP 回显：已连接"})
         assert selected.json()["answer"] == "工具执行完成：已连接"
         assert calls.count("tools/call") == 1
+        failed = client.post("/api/chat", json={"pluginIds": ["remote"], "message": "MCP 回显：上游未完成"})
+        (result,) = [e["data"] for e in failed.json()["trace"] if e["kind"] == "tool_result"]
+        assert result["status"] == 3
+        assert result["observation"] == "[MCP 错误] 上游未完成"
 
 
 def test_model_state_never_returns_api_key() -> None:

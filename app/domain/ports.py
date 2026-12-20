@@ -43,6 +43,11 @@ class ChatModel(ABC):
             response.content = "".join(chunks)
         return response
 
+    async def summarize(self, prompt: str, history: List[Message]) -> ChatResponse:
+        """默认使用无工具对话生成摘要，Mock 模型可实现本地摘要策略。"""
+        transcript = "\n".join(f"{item.role}: {item.content}" for item in history)
+        return await self.chat([Message.system(prompt), Message.user(transcript)], [])
+
     @abstractmethod
     async def chat_stream(
         self,

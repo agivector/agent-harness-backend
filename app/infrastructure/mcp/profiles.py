@@ -5,9 +5,7 @@
 """
 
 import json
-import os
 import re
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -113,23 +111,3 @@ def _fields(value: object, previous: dict[str, str]) -> dict[str, str]:
             raise ValueError("Header 和环境变量包含不支持的字符。")
         result[key] = item
     return result
-
-
-def save_profiles(path: Path, profiles: dict[str, McpProfile]) -> None:
-    """用仅属主可读写的临时文件原子保存浏览器维护的配置。"""
-    entries = {}
-    for name, profile in profiles.items():
-        entries[name] = {"name": profile.label}
-        if profile.url:
-            entries[name].update(url=profile.url, headers=profile.headers)
-        else:
-            entries[name].update(command=profile.argv[0], args=profile.argv[1:], env=profile.env)
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
-        temporary = Path(stream.name)
-    try:
-        temporary.write_text(
-            json.dumps({"mcpServers": entries}, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)

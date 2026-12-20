@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import suppress
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from typing import Any, Dict
 
 from ..domain.guardrails import Guardrails
@@ -19,8 +19,13 @@ from ..domain.skills import Skills
 from ..infrastructure.llm.client import ModelConfig, ModelRegistry, create_model
 from ..infrastructure.mcp.stdio_client import McpManager
 from ..infrastructure.observability import create_client
-from ..infrastructure.persistence.json_session_repository import JsonSessionRepository
+from ..infrastructure.persistence.database import Database
+from ..infrastructure.persistence.executions import ExecutionStore
+from ..infrastructure.persistence.reports import Reports
+from ..infrastructure.persistence.sqlite_session_repository import SqliteSessionRepository
 from ..shared.config import Settings
+from .jobs import Jobs
+from .evaluations import Evaluations
 from .agent_service import AgentHarness, ApprovalManager
 from .model_lifecycle import ModelLifecycle
 from .session_service import SessionStore
@@ -43,19 +48,31 @@ class ApplicationRuntime:
         self.guardrails = Guardrails(settings.max_input_length)
         self.skills = Skills.load(settings.skills_dir)
         self.approvals = ApprovalManager()
+        database = Database(settings.data_dir)
         self.mcp = McpManager(
-            settings.mcp_stdio_command, settings.data_dir / "mcp-servers.json", settings.mcp_http_urls
+            settings.mcp_stdio_command,
+            settings.data_dir / "mcp-servers.json",
+            settings.mcp_http_urls,
+            database,
         )
-        self.models = ModelRegistry(settings.model_profiles_file)
+        self.models = ModelRegistry(database)
         self.current_model: ChatModel = self.models.client()
         self._model_lifecycle = ModelLifecycle()
-        repository = JsonSessionRepository(settings.sessions_file)
+        repository = SqliteSessionRepository(database)
         self.sessions = SessionStore(repository, self._create_harness)
+        self.jobs = Jobs(
+            self.sessions, ExecutionStore(database), self.langfuse, settings.langfuse_capture_mode
+        )
+        self.evaluations = Evaluations(settings, self.models, Reports(database))
 
-    def _create_harness(self) -> AgentHarness:
+    def _create_harness(self, session_id: str) -> AgentHarness:
         """Factory 方法：为每个会话创建独立 Harness，但共享宿主级组件。"""
+        workspace = self.settings.workspace_root / session_id
+        workspace.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if workspace.is_symlink():
+            raise ValueError("会话目录不能是符号链接")
         return AgentHarness(
-            settings=self.settings,
+            settings=replace(self.settings, workspace_root=workspace),
             model=self.current_model,
             guardrails=self.guardrails,
             skills=self.skills,
@@ -77,6 +94,7 @@ class ApplicationRuntime:
 
     async def close(self) -> None:
         """关闭外部连接和子进程。"""
+        await self.jobs.close()
         await self.mcp.disconnect()
         await self._model_lifecycle.retire(self.current_model)
         if self.langfuse is not None:

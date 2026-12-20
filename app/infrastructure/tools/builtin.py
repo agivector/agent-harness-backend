@@ -13,16 +13,19 @@ import json
 import operator
 import re
 import shlex
+from tempfile import TemporaryDirectory
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional
 
 import httpx
 
-from ...shared.config import Settings, tool_environment
+from ...domain.models import ToolResult
+from ...shared.config import Settings
+from .sandbox import run_segment
 
 
-ToolHandler = Callable[[Dict[str, Any]], Awaitable[str]]
+ToolHandler = Callable[[Dict[str, Any]], Awaitable[str | ToolResult]]
 
 
 @dataclass
@@ -77,14 +80,19 @@ class Toolbox:
         return "\n".join("- {}: {}".format(tool.name, tool.description) for tool in self._tools.values())
 
     async def invoke(self, name: str, args: Dict[str, Any]) -> str:
-        """按名称执行工具，并把异常转换为模型可理解的观察文本。"""
+        """兼容只读取观察文本的直接调用方。"""
+        return (await self.invoke_result(name, args)).text
+
+    async def invoke_result(self, name: str, args: Dict[str, Any]) -> ToolResult:
+        """统一包装普通文本和异常，显式结果保留调用方给出的状态。"""
         tool = self._tools.get(name)
         if not tool:
-            return "错误: 未知工具 {}".format(name)
+            return ToolResult("错误: 未知工具 {}".format(name), "failed")
         try:
-            return await tool.handler(args)
+            result = await tool.handler(args)
+            return result if isinstance(result, ToolResult) else ToolResult(result)
         except Exception as exc:
-            return "工具执行失败: {}".format(exc)
+            return ToolResult("工具执行失败: {}".format(exc), "failed")
 
     def copy_without(self, excluded: Iterable[str]) -> "Toolbox":
         """复制注册表，同时排除不允许交给子代理的工具。"""
@@ -190,15 +198,15 @@ def build_base_tools(settings: Settings) -> Toolbox:
         await asyncio.to_thread(path.write_text, content, encoding="utf-8")
         return "已写入 {}（{} 字符）".format(path.relative_to(workspace.root), len(content))
 
-    async def fs_edit(args: Dict[str, Any]) -> str:
+    async def fs_edit(args: Dict[str, Any]) -> str | ToolResult:
         """仅在 old 唯一出现时执行确定性文本替换。"""
         path = workspace.resolve(str(args.get("path", "")))
         old, new = str(args.get("old", "")), str(args.get("new", ""))
         text = await asyncio.to_thread(path.read_text, encoding="utf-8")
         if not old or old not in text:
-            return "错误: 未找到待替换文本"
+            return ToolResult("错误: 未找到待替换文本", "failed")
         if text.count(old) != 1:
-            return "错误: 待替换文本出现多次，请提供更精确内容"
+            return ToolResult("错误: 待替换文本出现多次，请提供更精确内容", "failed")
         await asyncio.to_thread(path.write_text, text.replace(old, new, 1), encoding="utf-8")
         return "已更新 {}".format(path.relative_to(workspace.root))
 
@@ -224,7 +232,11 @@ def build_base_tools(settings: Settings) -> Toolbox:
         regex = re.compile(query, re.IGNORECASE if args.get("ignoreCase") else 0)
         results: List[str] = []
         for path in workspace.root.glob(file_pattern):
-            if not path.is_file() or path.stat().st_size > 2_000_000:
+            if (
+                not path.resolve().is_relative_to(workspace.root)
+                or not path.is_file()
+                or path.stat().st_size > 2_000_000
+            ):
                 continue
             if any(
                 part.startswith(".") or part in {"node_modules", "target", "dist", "build"}
@@ -243,11 +255,11 @@ def build_base_tools(settings: Settings) -> Toolbox:
                 continue
         return _clip("\n".join(results) or "（无匹配）")
 
-    async def web_fetch(args: Dict[str, Any]) -> str:
+    async def web_fetch(args: Dict[str, Any]) -> str | ToolResult:
         """抓取 HTTP 文本内容，并限制响应长度。"""
         url = str(args.get("url", ""))
         if not url.startswith(("http://", "https://")):
-            return "错误: 仅支持 http/https URL"
+            return ToolResult("错误: 仅支持 http/https URL", "failed")
         async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
             response = await client.get(url, headers={"User-Agent": "AgentHarness/0.1"})
             response.raise_for_status()
@@ -272,13 +284,13 @@ def build_base_tools(settings: Settings) -> Toolbox:
             ensure_ascii=False,
         )
 
-    async def run_command(args: Dict[str, Any]) -> str:
+    async def run_command(args: Dict[str, Any]) -> ToolResult:
         """在工作区执行命令，并应用超时、审批和输出截断。"""
         command = str(args.get("command", "")).strip()
         approved = bool(args.pop("__approved", False))
         timeout = min(max(int(args.get("timeout", 10)), 1), 120)
         if not command:
-            return "错误: 命令为空"
+            return ToolResult("错误: 命令为空", "failed")
         readonly = {
             "ls",
             "pwd",
@@ -303,33 +315,31 @@ def build_base_tools(settings: Settings) -> Toolbox:
         }
         segments = [shlex.split(segment.strip()) for segment in command.split("|") if segment.strip()]
         if not segments:
-            return "错误: 命令为空"
+            return ToolResult("错误: 命令为空", "failed")
         if not approved and any(not segment or segment[0] not in readonly for segment in segments):
-            return "错误: 白名单外命令未获批准"
+            return ToolResult("错误: 白名单外命令未获批准", "blocked")
 
-        async def execute() -> str:
+        async def execute(temp_dir: str) -> ToolResult:
             """依次执行管道分段，并把上一段输出传给下一段。"""
             input_bytes: Optional[bytes] = None
             output = b""
             for argv in segments:
-                process = await asyncio.create_subprocess_exec(
-                    *argv,
-                    cwd=str(workspace.root),
-                    env=tool_environment(),
-                    stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.STDOUT,
-                )
-                output, _ = await process.communicate(input=input_bytes)
+                output, code = await run_segment(settings, workspace.root, argv, temp_dir, input_bytes)
                 input_bytes = output
-                if process.returncode != 0 and not output:
-                    return "命令失败，退出码 {}".format(process.returncode)
-            return _clip(output.decode("utf-8", errors="replace") or "（无输出）", 4000)
+                if code:
+                    return ToolResult(
+                        _clip(output.decode("utf-8", errors="replace") or f"命令失败，退出码 {code}"),
+                        "failed",
+                    )
+            text = _clip(output.decode("utf-8", errors="replace") or "（无输出）", 4000)
+            return ToolResult(text, "success")
 
         try:
-            return await asyncio.wait_for(execute(), timeout=timeout)
+            settings.temp_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with TemporaryDirectory(dir=settings.temp_dir, prefix="command-") as temp_dir:
+                return await asyncio.wait_for(execute(temp_dir), timeout=timeout)
         except asyncio.TimeoutError:
-            return "错误: 命令超时（{}s）".format(timeout)
+            return ToolResult("错误: 命令超时（{}s）".format(timeout), "failed")
 
     tools.register(Tool("get_time", "获取当前本地时间。", _json_schema({}), get_time))
     tools.register(

@@ -46,17 +46,43 @@ async def _run_chat(session: Session, payload: ChatRequest, emit: Emit) -> str:
         return await session.harness.chat(payload.message, emit)
 
 
+async def _execute(runtime, session, payload, emit):
+    """一次只执行一个回合，异常时丢弃未提交的内存修改。"""
+    async with runtime.sessions.running(session):
+        if runtime.sessions.sessions.get(session.id) is not session:
+            raise HTTPException(status_code=409, detail="会话已失效，请刷新。")
+        repository = runtime.sessions.repository
+        start = len(session.harness.history)
+        run_id = repository.start_run(session.id, session.harness.model.name, payload.message)
+
+        async def record(event, data):
+            """工具事件单独记录，使异常中断可追踪。"""
+            if event == "trace":
+                repository.record_step(run_id, data)
+            await emit(event, data)
+
+        try:
+            answer = await _run_chat(session, payload, record)
+            return await _finish_turn(runtime, session, payload.message, answer, run_id, start)
+        except (Exception, asyncio.CancelledError) as exc:
+            runtime.sessions.sessions.pop(session.id, None)
+            repository.fail_run(run_id, isinstance(exc, asyncio.CancelledError), type(exc).__name__)
+            raise
+
+
 async def _finish_turn(
     runtime: ApplicationRuntime,
     session: Session,
     message: str,
     answer: str,
+    run_id: int,
+    start: int,
 ) -> Dict[str, Any]:
     """生成两种协议共用的回合结果，并将已完成的对话保存到仓储。"""
-    runtime.sessions.touch(session, message)
     state = session.harness.state()
     result = {
         "answer": answer,
+        "runId": str(run_id),
         "sessionId": session.id,
         "model": session.harness.last_model,
         "durationMs": session.harness.last_duration_ms,
@@ -66,7 +92,7 @@ async def _finish_turn(
         "state": state,
     }
     with observe("session.save"):
-        await runtime.sessions.save()
+        await runtime.sessions.save(session, message, run_id, start, answer)
     logger.info(
         "chat_finished session_id=%s answer_chars=%d duration_ms=%d",
         session.id,
@@ -95,9 +121,9 @@ async def chat(
     try:
         with trace_turn(runtime.langfuse, session.id, "json", runtime.settings.langfuse_capture_mode) as turn:
             turn.capture(input=payload.message)
-            answer = await _run_chat(session, payload, decline_approval)
-            turn.capture(output=answer)
-            return await _finish_turn(runtime, session, payload.message, answer)
+            result = await _execute(runtime, session, payload, decline_approval)
+            turn.capture(output=result["answer"])
+            return result
     except PluginUnavailableError as exc:
         raise HTTPException(status_code=502, detail=_plugin_error(exc)) from exc
     except (PermissionError, ValueError) as exc:
@@ -130,7 +156,8 @@ async def chat_stream(
         """后台执行 Agent，并把最终状态或异常转成 SSE 事件。"""
         nonlocal turn_completed
         try:
-            if await runtime.sessions.get_for_chat(session.id) is None:
+            active = await runtime.sessions.get_for_chat(session.id)
+            if active is None:
                 await emit("error", {"message": "会话已删除，请刷新会话列表。"})
                 return
             logger.info("chat_started session_id=%s input_chars=%d", session.id, len(payload.message))
@@ -139,14 +166,13 @@ async def chat_stream(
             ) as turn:
                 turn.capture(input=payload.message)
                 try:
-                    answer = await _run_chat(session, payload, emit)
+                    result = await _execute(runtime, active, payload, emit)
                 except asyncio.CancelledError:
                     if disconnected:
                         turn.outcome = "disconnected"
                     raise
-                turn.capture(output=answer)
+                turn.capture(output=result["answer"])
                 turn_completed = True
-                result = await _finish_turn(runtime, session, payload.message, answer)
                 await emit("done", result)
         except asyncio.CancelledError:
             logger.info("chat_cancelled session_id=%s", session.id)
